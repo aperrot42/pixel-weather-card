@@ -3,9 +3,13 @@
 ## Purpose
 
 A Home Assistant custom card, published through HACS (type "Dashboard"):
-an animated pixel-art weather backdrop driven by a `weather.*` entity, with
-an optional pixel dog, an optional small overlay (pixel clock, condition
-word, temperature) and optional child cards drawn on top (`cards:`).
+an animated pixel-art weather backdrop driven by a weather source (a
+`weather.*` entity by default), with an optional pixel pet (dog or cat), an
+optional small overlay (pixel clock, condition word, temperature) and
+optional child cards drawn on top (`cards:`). Dark and light themes.
+
+The decisions behind all this are in `docs/adr/`. Read them before changing
+the shape of the card; record a new decision as a new ADR before coding it.
 
 Short description, used everywhere (README, `window.customCards`, GitHub):
 "Animated pixel-art weather backdrop for Home Assistant dashboards, with an
@@ -14,6 +18,8 @@ optional pixel dog."
 ## Non-goals
 
 - Not a weather forecast card: no forecast list, no charts, no service calls.
+  The only network request the card may make is the current weather from
+  Open-Meteo, and only with `source: open-meteo` (ADR 0006).
 - Not a dashboard framework: `cards:` only stacks ordinary cards vertically.
 - No build step, no npm dependencies, no TypeScript, no Lit. One hand-written
   file.
@@ -22,13 +28,22 @@ optional pixel dog."
 ## File map
 
 - `dist/pixel-weather-card.js`: the whole card. Sections, in order: strings
-  (en, fr), pixel glyphs and pictograms, the dog (sprites built from parts),
-  the weather scene (`sceneHtml`, tones in `TONES`), capability tiers
+  (en, fr), pixel glyphs and pictograms, pets (`PETS`: dog and cat sprites
+  built from parts, palettes by colour role), themes (`TONES`,
+  `TONES_LIGHT`, `THEMES`, `resolveLook`), the weather scene (`sceneHtml`),
+  weather sources (`readEntity`, `readOpenMeteo`), capability tiers
   (`detectTier`), the card class, `STYLE` (all CSS), the editor (`ha-form`),
-  registration. `PWC_VERSION` at the top.
+  registration. `PWC_VERSION` at the top. Everything before the card class
+  is data and pure functions; only the card class touches the DOM and
+  `hass`.
 - `dev/preview.html`: standalone preview with a mock `hass` and mock card
   helpers; URL parameters listed at its top; `?test=1` self-test.
+- `dev/make-gifs.sh`: remakes `docs/gifs/*.gif` from the preview (Chrome and
+  ffmpeg). Run it after any visible change.
+- `docs/GALLERY.md`: one GIF per weather situation, pets, themes.
+- `docs/adr/`: architecture decision records.
 - `docs/*.png`: README screenshots, 640 x 360, each well under 300 KB.
+- `.github/workflows/validate.yml`: `node --check` and the HACS check.
 - `hacs.json`: HACS metadata (`filename` must equal the file in `dist/`).
 - `README.md`: user documentation (English). Keep the options table, the
   tiers table and the known limits in step with the code.
@@ -71,6 +86,19 @@ optional pixel dog."
 - No personal data anywhere: no names, emails, hostnames, IP addresses,
   real entity ids from someone's house. Use `weather.home`, `sun.sun`,
   `sensor.outdoor_temperature` in examples.
+- Code style: clear names before comments; a comment says why, never what.
+  One job per function, one concern per section.
+- Every new option defaults to the 0.1.0 look and behaviour (ADR 0002),
+  except `theme`, which defaults to `auto` by the owner's choice: 0.1.0's
+  look on a dark Home Assistant, the light theme on a light one. To
+  prove it, dump `sceneHtml` for every kind, day and night, strength, tier,
+  640 x 360 and 360 x 640, plus the default dog frames, from the last
+  release and from the working file (append an export line before the
+  closing `})();` and `eval` the file in Node with stub globals) and compare
+  the strings. For 0.2.0: 416 of 416 identical to 0.1.0.
+- The dark `TONES` and the dog are approved. The light tones
+  (`TONES_LIGHT`), the cat and the extra palettes are new in 0.2.0 and not
+  yet approved by eye on a real dashboard: they may be tuned.
 - Writing: plain English, no em-dashes.
 - Git: no Co-Authored-By lines. Commit only when asked. Nothing is pushed,
   tagged, released or published (GitHub, HACS, forums) without an explicit
@@ -103,8 +131,9 @@ kill <pid>   # stop only the server you started
 
 Run the self-test at least with: `test=1` (panel), `test=1&perf=static`,
 `test=1&perf=low&cond=fog`, `test=1&view=masonry&lang=fr`,
-`test=1&size=360x640` (in a 500 px wide window), `test=1&cond=missing&dog=0`.
-Every line must be PASS.
+`test=1&size=360x640` (in a 500 px wide window), `test=1&cond=missing&dog=0`,
+`test=1&pet=cat&theme=light&font=pixel&cond=snowy`,
+`test=1&entity=auto&petsize=large&bg=dfe8f0`. Every line must be PASS.
 
 Headless Chrome traps: it will not lay out narrower than 500 px (for
 portrait use `size=360x640` inside a 500 x 640 window and crop the
@@ -117,7 +146,8 @@ screenshot); with `--dump-dom` the viewport is about 87 px shorter than
 Look at screenshots at real sizes: 640 x 360 (a landscape phone), 360 x 640
 (portrait), 1280 x 800 (a tablet), and a 400 x 240 card (`size=400x240`), for
 at least sunny, snowy, rainy, fog and clear-night, in the full and static
-tiers. Open the images and look at them yourself.
+tiers, in the dark and the light theme, with the dog and the cat. Open the
+images and look at them yourself.
 
 Images are not enough. Also check real taps: run the self-test, and with
 `cards=1` tap a child card in a real browser. Judging images alone once
@@ -137,5 +167,5 @@ cannot be tapped is broken.
 5. Commit when asked. Then, only with an explicit yes: push, tag `vX.Y.Z`
    and publish a GitHub **release** for that tag (HACS offers releases, a
    bare tag is not enough), with short release notes.
-6. Replace the `OWNER` placeholder in README and `documentationURL` once
-   the GitHub owner is known (ask, do not guess).
+6. The repository is `aperrot42/pixel-weather-card`; the README and
+   `documentationURL` point there.

@@ -3,6 +3,11 @@
  * Animated pixel-art weather backdrop for Home Assistant dashboards, with an
  * optional pixel dog.
  *
+ * Sections, in order: strings, pixel text, pets, themes, weather scene,
+ * weather sources, capability tiers, the card, style, the editor,
+ * registration. Everything before the card is data and pure functions; only
+ * the card touches the page and Home Assistant. See docs/adr.
+ *
  * One hand-written file, no build step, no external font or image.
  * Plain custom element with a shadow root. Conservative on purpose: no syntax
  * newer than ES2020, and every newer CSS feature has a fallback, so that it
@@ -28,14 +33,33 @@
 (() => {
 'use strict';
 
-const PWC_VERSION = '0.1.0';
+const PWC_VERSION = '0.2.0';
 const PWC_TAG = 'pixel-weather-card';
 const PWC_EDITOR_TAG = 'pixel-weather-card-editor';
 
 const KO = new Set(['unavailable', 'unknown', '', undefined, null]);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const mq = (q) => (window.matchMedia ? window.matchMedia(q) : null);
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+// Colours. hexToRgb accepts #rgb and #rrggbb only; cssColor accepts what is
+// safe to write into markup.
+const hexToRgb = (v) => {
+  const m = String(v === undefined || v === null ? '' : v).trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!m) return null;
+  const h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+  return [0, 2, 4].map((i) => parseInt(h.substr(i, 2), 16));
+};
+const rgbToHex = (rgb) => `#${rgb.map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('')}`;
+const luminance = (rgb) => {
+  const lin = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : Math.pow((v / 255 + 0.055) / 1.055, 2.4)));
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+};
+const cssColor = (v) => {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  return /^(#[0-9a-f]{3,8}|[a-z]{3,20}|(rgb|hsl)a?\([0-9.,%\s/]+\))$/i.test(s) ? s : null;
+};
 // A small deterministic random, so that shapes stay in place between redraws.
 const rnd = (i) => {
   const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
@@ -55,15 +79,35 @@ const STRINGS = {
       'windy-variant': 'Windy and cloudy', unavailable: 'Unavailable', unknown: 'Unknown',
     },
     missing: 'Weather entity not found',
+    nosource: 'No weather source: set "entity", or "source: open-meteo"',
     nocards: 'Child cards need Home Assistant (card helpers not available).',
+    yamlOnly: 'Child cards (cards:), custom pet colours (pet_colors:) and condition_map: are set in the YAML editor.',
     label: {
-      entity: 'Weather entity', temperature_entity: 'Temperature sensor (optional)', sun_entity: 'Sun entity (day and night)',
-      height: 'Height (for example 240px, or full)', dog: 'Show the dog', show_clock: 'Show the clock',
+      source: 'Weather source', entity: 'Weather entity (empty: found automatically)',
+      temperature_entity: 'Temperature sensor (optional)', sun_entity: 'Sun entity (day and night)',
+      height: 'Height (for example 240px, or full)', show_clock: 'Show the clock',
       show_condition: 'Show the condition', show_temperature: 'Show the temperature',
+      pet: 'Pet', pet_size: 'Pet size', pet_color: 'Pet colours',
+      theme: 'Theme', background_color: 'Background colour (for example #102030)',
+      font: 'Font of the weather word', text_size: 'Text size',
       weather_strength: 'Weather strength', performance: 'Animation',
     },
-    helper: { height: 'Ignored in a panel view, where the card fills the screen.' },
-    opt: { subtle: 'Subtle', normal: 'Normal', strong: 'Strong', auto: 'Automatic', high: 'Full animation', low: 'Reduced animation', static: 'Still picture' },
+    helper: {
+      height: 'Ignored in a panel view, where the card fills the screen.',
+      source: 'Open-Meteo is free and needs no key. The card sends your home\u2019s rounded coordinates to api.open-meteo.com.',
+      background_color: 'Empty: the theme\u2019s own ground. With a hex colour the weather tones follow it.',
+    },
+    opt: {
+      subtle: 'Subtle', normal: 'Normal', strong: 'Strong', auto: 'Automatic', high: 'Full animation', low: 'Reduced animation', static: 'Still picture',
+      entity: 'Home Assistant entity', 'open-meteo': 'Open-Meteo (built in)',
+      dog: 'Dog', cat: 'Cat', none: 'None', small: 'Small', large: 'Large',
+      dark: 'Dark', light: 'Light', follow: 'Follow Home Assistant',
+      default: 'Default', pixel: 'Pixel', monospace: 'Monospace', serif: 'Serif',
+    },
+    color: {
+      dog: { default: 'White and fawn', black_white: 'Black and white', golden: 'Golden', chocolate: 'Chocolate', grey: 'Grey' },
+      cat: { default: 'Ginger', grey: 'Grey tabby', black: 'Black', tuxedo: 'Black and white', white: 'White' },
+    },
   },
   fr: {
     cond: {
@@ -73,15 +117,35 @@ const STRINGS = {
       'windy-variant': 'Venteux et nuageux', unavailable: 'Indisponible', unknown: 'Inconnu',
     },
     missing: 'Entité météo introuvable',
+    nosource: 'Pas de source météo : indiquez « entity », ou « source: open-meteo »',
     nocards: 'Les cartes incluses ont besoin de Home Assistant (outils de carte absents).',
+    yamlOnly: 'Les cartes incluses (cards:), les couleurs sur mesure de l\u2019animal (pet_colors:) et condition_map: se règlent dans l\u2019éditeur YAML.',
     label: {
-      entity: 'Entité météo', temperature_entity: 'Capteur de température (facultatif)', sun_entity: 'Entité soleil (jour et nuit)',
-      height: 'Hauteur (par exemple 240px, ou full)', dog: 'Afficher le chien', show_clock: 'Afficher l\u2019heure',
+      source: 'Source météo', entity: 'Entité météo (vide : trouvée automatiquement)',
+      temperature_entity: 'Capteur de température (facultatif)', sun_entity: 'Entité soleil (jour et nuit)',
+      height: 'Hauteur (par exemple 240px, ou full)', show_clock: 'Afficher l\u2019heure',
       show_condition: 'Afficher le temps qu\u2019il fait', show_temperature: 'Afficher la température',
+      pet: 'Animal', pet_size: 'Taille de l\u2019animal', pet_color: 'Couleurs de l\u2019animal',
+      theme: 'Thème', background_color: 'Couleur de fond (par exemple #102030)',
+      font: 'Police du mot météo', text_size: 'Taille du texte',
       weather_strength: 'Intensité de la météo', performance: 'Animation',
     },
-    helper: { height: 'Ignorée dans une vue panneau, où la carte remplit l\u2019écran.' },
-    opt: { subtle: 'Discrète', normal: 'Normale', strong: 'Forte', auto: 'Automatique', high: 'Animation complète', low: 'Animation réduite', static: 'Image fixe' },
+    helper: {
+      height: 'Ignorée dans une vue panneau, où la carte remplit l\u2019écran.',
+      source: 'Open-Meteo est gratuit et sans clé. La carte envoie les coordonnées arrondies de votre domicile à api.open-meteo.com.',
+      background_color: 'Vide : le fond du thème. Avec une couleur hexadécimale, les tons de la météo la suivent.',
+    },
+    opt: {
+      subtle: 'Discrète', normal: 'Normale', strong: 'Forte', auto: 'Automatique', high: 'Animation complète', low: 'Animation réduite', static: 'Image fixe',
+      entity: 'Entité Home Assistant', 'open-meteo': 'Open-Meteo (intégré)',
+      dog: 'Chien', cat: 'Chat', none: 'Aucun', small: 'Petite', large: 'Grande',
+      dark: 'Sombre', light: 'Clair', follow: 'Suivre Home Assistant',
+      default: 'Par défaut', pixel: 'Pixel', monospace: 'Chasse fixe', serif: 'Avec empattements',
+    },
+    color: {
+      dog: { default: 'Blanc et fauve', black_white: 'Noir et blanc', golden: 'Doré', chocolate: 'Chocolat', grey: 'Gris' },
+      cat: { default: 'Roux', grey: 'Tigré gris', black: 'Noir', tuxedo: 'Noir et blanc', white: 'Blanc' },
+    },
   },
 };
 const langOf = (hass) => {
@@ -91,7 +155,8 @@ const langOf = (hass) => {
 const tr = (hass) => STRINGS[langOf(hass)];
 
 // ------------------------------------------------------- pixel glyphs
-// 7 rows each, for the clock and the temperature.
+// 7 rows each: numerals for the clock and the temperature, capitals for the
+// weather word in the "pixel" font.
 const GLYPH = {
   0: ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
   1: ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
@@ -117,6 +182,34 @@ const GLYPH = {
   A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
   P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
   M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
+  B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
+  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
+  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  G: ['01110', '10001', '10000', '10111', '10001', '10001', '01111'],
+  H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+  I: ['111', '010', '010', '010', '010', '010', '111'],
+  J: ['00111', '00010', '00010', '00010', '00010', '10010', '01100'],
+  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
+  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
+  Q: ['01110', '10001', '10001', '10001', '10101', '10010', '01101'],
+  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
+  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
+  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
+  U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
+  V: ['10001', '10001', '10001', '10001', '10001', '01010', '00100'],
+  W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
+  X: ['10001', '10001', '01010', '00100', '01010', '10001', '10001'],
+  Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
+  Z: ['11111', '00001', '00010', '00100', '01000', '10000', '11111'],
+  "'": ['1', '1', '0', '0', '0', '0', '0'],
+};
+const hasGlyph = (ch) => hasOwn(GLYPH, ch);
+// A word in pixel capitals, accents dropped; null when a character has no
+// glyph (non-Latin scripts), so the caller can use an ordinary font.
+const pixelCapitals = (word) => {
+  const plain = String(word).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u2019/g, "'").toUpperCase();
+  return [...plain].every(hasGlyph) ? plain : null;
 };
 // One SVG path for a string of glyphs, `px` = size of one pixel. Horizontal
 // runs are merged so a numeral is a handful of rectangles.
@@ -169,18 +262,29 @@ const wxIcon = (cond, px = 3, night = false) => {
   return `<svg class="wxi" width="${9 * px}" height="${9 * px}" viewBox="0 0 ${9 * px} ${9 * px}" shape-rendering="crispEdges" aria-hidden="true">${svg}</svg>`;
 };
 
-// ---------------------------------------------------------------- the dog
+// ------------------------------------------------------------------- pets
+// A pet is a table of states (walk, sit, lie, sleep). Each state is a list
+// of frames, each frame a matrix of letters, built once from parts. Letters
+// stand for colour roles, so one drawing can wear any palette.
+const ROLE_OF_LETTER = { W: 'coat', w: 'shade', F: 'patch', f: 'patch_shade', M: 'muzzle', K: 'eye', s: 'snow', o: 'outline' };
+const PET_PIXEL = { small: 1.5, normal: 2, large: 3 };
+
+// ---- the dog
 // A big white-and-fawn dog, the build of a large spaniel verging on a
 // shepherd: tall on its legs, deep chest, mostly white with fawn ears and
 // saddle, a slightly dark muzzle, feathered legs, chest and belly, and a
-// big white plumed tail carried up. Drawn as pixel matrices, 2 design px per
-// pixel (48 px tall standing or sitting, 36 lying, 28 asleep). W white
-// coat, w shaded coat (the feathering), F fawn, f dark fawn, M dark
-// muzzle, K nose and eye, s snow on its back. Built once from parts.
-const DOG_PX = 2;
-const DOG_PAL = { W: '#f6f1e5', w: '#cfc4ae', F: '#cf8b45', f: '#8f5a2c', M: '#4d3628', K: '#16110d', s: '#ffffff' };
-const dogCanvas = (w, h) => Array.from({ length: h }, () => Array(w).fill('.'));
-const dogStamp = (c, a, x, y) => { a.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.' && c[y + j] && x + i >= 0 && x + i < c[0].length) c[y + j][x + i] = ch; })); return c; };
+// big white plumed tail carried up. 24 pixels tall standing or sitting, 18
+// lying, 14 asleep. W white coat, w shaded coat (the feathering), F fawn,
+// f dark fawn, M dark muzzle, K nose and eye, s snow on its back.
+const DOG_PALETTES = {
+  default: { coat: '#f6f1e5', shade: '#cfc4ae', patch: '#cf8b45', patch_shade: '#8f5a2c', muzzle: '#4d3628', eye: '#16110d' },
+  black_white: { coat: '#f6f1e5', shade: '#cfc4ae', patch: '#3d3732', patch_shade: '#262220', muzzle: '#3d3732', eye: '#16110d' },
+  golden: { coat: '#e6bb72', shade: '#bf9049', patch: '#d19a47', patch_shade: '#9a6a2c', muzzle: '#7a5530', eye: '#16110d' },
+  chocolate: { coat: '#84593b', shade: '#64422b', patch: '#6c472e', patch_shade: '#4a3020', muzzle: '#3f2a1c', eye: '#16110d' },
+  grey: { coat: '#bdb8ae', shade: '#928d83', patch: '#77726a', patch_shade: '#55514b', muzzle: '#403c38', eye: '#16110d' },
+};
+const spriteCanvas = (w, h) => Array.from({ length: h }, () => Array(w).fill('.'));
+const stamp = (c, a, x, y) => { a.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.' && c[y + j] && x + i >= 0 && x + i < c[0].length) c[y + j][x + i] = ch; })); return c; };
 // Head facing right: fawn crown and long drop ear (feathered), white blaze, dark muzzle.
 const DOG_HEAD = [
   '...FFFF.....',
@@ -231,17 +335,17 @@ const DOG_HIND = {
   bk: ['WWWW', 'wWWW', 'wWWW', 'wWW.', 'wWW.', 'WW..', 'WW..', 'WW..', 'WW..', 'WWW.'],
 };
 const DOG_GAIT = [['st', 'st', 'st', 'st'], ['fw', 'bk', 'bk', 'fw'], ['st', 'st', 'st', 'st'], ['bk', 'fw', 'fw', 'bk']];
-const dogSnow = (c, xs, y) => xs.forEach((x) => { if (c[y] && c[y][x] && c[y][x] !== '.') c[y][x] = 's'; });
+const snowOn = (c, xs, y) => xs.forEach((x) => { if (c[y] && c[y][x] && c[y][x] !== '.') c[y][x] = 's'; });
 const DOG_FRAMES = {
   walk: (i, snow) => {
-    const c = dogCanvas(38, 24);
+    const c = spriteCanvas(38, 24);
     const g = DOG_GAIT[i];
-    dogStamp(c, DOG_HIND[g[0]], 8, 14); dogStamp(c, DOG_HIND[g[1]], 11, 14);
-    dogStamp(c, DOG_LEG[g[2]], 23, 14); dogStamp(c, DOG_LEG[g[3]], 26, 14);
-    dogStamp(c, DOG_BODY, 8, 7);
-    dogStamp(c, DOG_PLUME_UP, 0, i % 2);
-    dogStamp(c, DOG_HEAD, 24, i % 2);
-    if (snow) { dogSnow(c, [11, 15, 19], 7); dogSnow(c, [13], 8); }
+    stamp(c, DOG_HIND[g[0]], 8, 14); stamp(c, DOG_HIND[g[1]], 11, 14);
+    stamp(c, DOG_LEG[g[2]], 23, 14); stamp(c, DOG_LEG[g[3]], 26, 14);
+    stamp(c, DOG_BODY, 8, 7);
+    stamp(c, DOG_PLUME_UP, 0, i % 2);
+    stamp(c, DOG_HEAD, 24, i % 2);
+    if (snow) { snowOn(c, [11, 15, 19], 7); snowOn(c, [13], 8); }
     return c;
   },
 };
@@ -272,13 +376,13 @@ const DOG_SIT_LEGS = ['WW.WW', 'WW.WW', 'WW.WW', 'WW.WW', 'WW.WW', 'WW.WW', 'WW.
 const DOG_TAIL_FLOOR = ['ww......', 'WWw.....', 'WWW.....', '.WWWw...', '.wWWWWWW', '..wWWWWW'];
 const DOG_TAIL_WAG = ['.wWW....', 'wWWWW...', 'WWw.WW..', 'Ww..wWW.', 'w....WWW', '......WW', '.......W'];
 DOG_FRAMES.sit = (wag, snow) => {
-  const c = dogCanvas(30, 24);
-  dogStamp(c, DOG_SIT_LEGS, 17, 15);
-  dogStamp(c, DOG_SIT_HAUNCH, 6, 15);
-  dogStamp(c, DOG_SIT_TORSO, 10, 7);
-  dogStamp(c, DOG_HEAD, 16, 0);
-  if (wag) dogStamp(c, DOG_TAIL_WAG, 0, 11); else dogStamp(c, DOG_TAIL_FLOOR, 0, 18);
-  if (snow) { dogSnow(c, [12, 14], 12); dogSnow(c, [9], 16); }
+  const c = spriteCanvas(30, 24);
+  stamp(c, DOG_SIT_LEGS, 17, 15);
+  stamp(c, DOG_SIT_HAUNCH, 6, 15);
+  stamp(c, DOG_SIT_TORSO, 10, 7);
+  stamp(c, DOG_HEAD, 16, 0);
+  if (wag) stamp(c, DOG_TAIL_WAG, 0, 11); else stamp(c, DOG_TAIL_FLOOR, 0, 18);
+  if (snow) { snowOn(c, [12, 14], 12); snowOn(c, [9], 16); }
   return c;
 };
 const DOG_LIE_BODY = [
@@ -293,11 +397,11 @@ const DOG_LIE_BODY = [
 const DOG_LIE_PLUME = ['....wWW', '...wWWW', '..wWWW.', 'wWWWw..', 'WWWw...', 'WWWWWWw', '.wwWWWW'];
 const DOG_LIE_PLUME_UP = ['.wWW...', 'wWWWW..', 'WWw.WW.', 'Ww..WWW', '....wWW', '....WWW', '...wWWW', '..wWWWW', '.wWWWWW'];
 DOG_FRAMES.lie = (tail, snow) => {
-  const c = dogCanvas(40, 18);
-  dogStamp(c, tail ? DOG_LIE_PLUME_UP : DOG_LIE_PLUME, 0, tail ? 7 : 9);
-  dogStamp(c, DOG_LIE_BODY, 6, 11);
-  dogStamp(c, DOG_HEAD, 24, 2);
-  if (snow) dogSnow(c, [12, 17, 21], 11);
+  const c = spriteCanvas(40, 18);
+  stamp(c, tail ? DOG_LIE_PLUME_UP : DOG_LIE_PLUME, 0, tail ? 7 : 9);
+  stamp(c, DOG_LIE_BODY, 6, 11);
+  stamp(c, DOG_HEAD, 24, 2);
+  if (snow) snowOn(c, [12, 17, 21], 11);
   return c;
 };
 const DOG_HEAP = [
@@ -311,30 +415,13 @@ const DOG_HEAP = [
   '.wwWWWWWWWWWWWWWWWWWww.',
 ];
 DOG_FRAMES.sleep = (breath, snow) => {
-  const c = dogCanvas(32, 14);
+  const c = spriteCanvas(32, 14);
   const y = breath ? 6 : 5;
-  dogStamp(c, DOG_HEAP, 2, y);
-  dogStamp(c, ['..FFFF..', '.FFWWWWW', 'FFFWwwWW', 'FFwWWWMM', 'Fw.WWMMK'], 21, y + 1);
-  dogStamp(c, ['wWWWWWWWWWw', '.wWWWWWWWw.'], 14, 12);
-  if (snow) dogSnow(c, [10, 14, 18], y);
+  stamp(c, DOG_HEAP, 2, y);
+  stamp(c, ['..FFFF..', '.FFWWWWW', 'FFFWwwWW', 'FFwWWWMM', 'Fw.WWMMK'], 21, y + 1);
+  stamp(c, ['wWWWWWWWWWw', '.wWWWWWWWw.'], 14, 12);
+  if (snow) snowOn(c, [10, 14, 18], y);
   return c;
-};
-// One frame as an SVG: one path per colour, horizontal runs merged.
-const dogSvg = (c, px = DOG_PX) => {
-  const paths = {};
-  c.forEach((row, y) => {
-    let x = 0;
-    while (x < row.length) {
-      const ch = row[x];
-      let e = x;
-      while (e < row.length && row[e] === ch) e++;
-      if (ch !== '.') paths[ch] = (paths[ch] || '') + `M${x * px} ${y * px}h${(e - x) * px}v${px}h${-(e - x) * px}z`;
-      x = e;
-    }
-  });
-  const w = c[0].length * px;
-  const h = c.length * px;
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges">${Object.entries(paths).map(([k, d]) => `<path d="${d}" fill="${DOG_PAL[k]}"/>`).join('')}</svg>`;
 };
 // The states: frames and the CSS animation that flips the frames.
 const DOG_STATES = {
@@ -344,14 +431,174 @@ const DOG_STATES = {
   sleep: { frames: (snow) => [DOG_FRAMES.sleep(false, snow), DOG_FRAMES.sleep(true, snow)], anim: 'dogf2', period: 3.6 },
 };
 
-// ------------------------------------------------------ the weather scene
-// Home Assistant condition -> kind of scene.
-const WX_KIND = {
-  'clear-night': 'clear', sunny: 'clear', partlycloudy: 'partly', cloudy: 'cloudy', exceptional: 'cloudy', fog: 'fog',
-  rainy: 'rain', pouring: 'pour', hail: 'rain', 'snowy-rainy': 'sleet', snowy: 'snow',
-  lightning: 'storm', 'lightning-rainy': 'storm', windy: 'wind', 'windy-variant': 'wind',
+// ---- the cat
+// A striped cat seen from the side, its face turned to the viewer: pointed
+// ears, white muzzle, chest and paws, tail carried up when it walks. 17
+// pixels tall walking, 18 sitting. W coat, w stripes, F white patch,
+// M nose, K eyes.
+const CAT_PALETTES = {
+  default: { coat: '#d98a3d', shade: '#a8642a', patch: '#f6f1e5', patch_shade: '#cfc4ae', muzzle: '#e0958a', eye: '#16110d' },
+  grey: { coat: '#a39e94', shade: '#6f6a62', patch: '#f6f1e5', patch_shade: '#cfc4ae', muzzle: '#e0958a', eye: '#16110d' },
+  black: { coat: '#48413b', shade: '#38322d', patch: '#48413b', patch_shade: '#38322d', muzzle: '#6b5f56', eye: '#e8c84a' },
+  tuxedo: { coat: '#48413b', shade: '#38322d', patch: '#f6f1e5', patch_shade: '#cfc4ae', muzzle: '#e0958a', eye: '#e8c84a' },
+  white: { coat: '#f6f1e5', shade: '#e2d9c6', patch: '#f6f1e5', patch_shade: '#cfc4ae', muzzle: '#e0958a', eye: '#3f6f9f' },
+};
+const CAT_HEAD = [
+  '.W.....W.',
+  '.WW...WW.',
+  '.WWwWwWW.',
+  'WWWWWWWWW',
+  'WWKWWWKWW',
+  'WWWFMFWWW',
+  '.WFFFFFW.',
+  '..WFFFW..',
+];
+const CAT_TAIL_UP = ['.WW..', 'WW...', 'Ww...', 'WW...', '.Ww..', '..WWW'];
+const CAT_BODY = [
+  '.WwWWwWWwWWWWW.',
+  'WWwWWwWWwWWWWWW',
+  'WWWWWWWWWWWWWWW',
+  'WWWWWWWWWWWWWWW',
+  '.WWWWWWWWWWFFF.',
+  '..WWWWWWWWFFF..',
+];
+const CAT_LEG = {
+  st: ['.WW', '.WW', '.WW', '.WW', '.FF'],
+  fw: ['.WW', '.WW', '..WW', '..WW', '...FF'],
+  bk: ['.WW', '.WW', 'WW.', 'WW.', 'FF.'],
+};
+const CAT_SIT_BODY = [
+  '..WWWWW..',
+  '.WWWWWWW.',
+  '.WwWWFFW.',
+  'WWWWWFFFW',
+  'WwWWWFFFW',
+  'WWWWWFFFW',
+  'WwWWWFFFW',
+  'WWWWWWFWW',
+  'WWWWWWFWF',
+  'WWWWWFFFF',
+];
+const CAT_TAIL_FLOOR = ['.w....', 'WW....', 'WW....', '.WWWWW'];
+const CAT_TAIL_FLICK = ['W.....', 'Ww....', '.W....', '.WW...', '..WWWW'];
+const CAT_LIE_BODY = [
+  '..WwWWwWWwWWWW..',
+  '.WWwWWwWWwWWWWW.',
+  'WWWWWWWWWWWWWWWW',
+  'WWWWWWWWWWWWWWWW',
+  'WWWWWWWWWWWWFFFF',
+  '.WWWWWWWWWWWFFFFFF',
+];
+const CAT_LIE_TAIL = ['Ww...', '.WWWW'];
+const CAT_LIE_TAIL_UP = ['W....', 'W....', 'Ww...', '.WWWW'];
+const CAT_CURLED = [
+  '....WwWWwWWW....',
+  '..WWWwWWwWWWWW..',
+  '.WWWWWWWWWWWWWW.',
+  'WWWWWWWWWWWWWWWW',
+  'WWWWWWWWWWWWWWWW',
+  'wWWWWWWWWWWWWWWw',
+  '.wwWWWWWWWWWWww.',
+];
+const CAT_SLEEPING_HEAD = ['W....W.', 'WW..WW.', 'WWWWWWW', 'WWWWWWW', 'WKKWKKW', '.WFMFW.'];
+const CAT_FRAMES = {
+  walk: (i, snow) => {
+    const c = spriteCanvas(25, 17);
+    const g = DOG_GAIT[i];
+    stamp(c, CAT_LEG[g[0]], 5, 12); stamp(c, CAT_LEG[g[1]], 8, 12);
+    stamp(c, CAT_LEG[g[2]], 13, 12); stamp(c, CAT_LEG[g[3]], 16, 12);
+    stamp(c, CAT_BODY, 4, 7);
+    stamp(c, CAT_TAIL_UP, 0, 3 + (i % 2));
+    stamp(c, CAT_HEAD, 15, 1 + (i % 2));
+    if (snow) snowOn(c, [6, 9, 12], 7);
+    return c;
+  },
+  sit: (flick, snow) => {
+    const c = spriteCanvas(18, 18);
+    if (flick) stamp(c, CAT_TAIL_FLICK, 0, 13); else stamp(c, CAT_TAIL_FLOOR, 0, 14);
+    stamp(c, CAT_SIT_BODY, 5, 8);
+    stamp(c, CAT_HEAD, 6, 0);
+    if (snow) snowOn(c, [5, 6], 12);
+    return c;
+  },
+  lie: (flick, snow) => {
+    const c = spriteCanvas(24, 12);
+    if (flick) stamp(c, CAT_LIE_TAIL_UP, 0, 8); else stamp(c, CAT_LIE_TAIL, 0, 10);
+    stamp(c, CAT_LIE_BODY, 4, 6);
+    stamp(c, CAT_HEAD, 14, 0);
+    if (snow) snowOn(c, [7, 10, 13], 6);
+    return c;
+  },
+  sleep: (breath, snow) => {
+    const c = spriteCanvas(18, 9);
+    const y = breath ? 2 : 1;
+    stamp(c, CAT_CURLED, 1, y);
+    stamp(c, CAT_SLEEPING_HEAD, 11, 1);
+    if (snow) snowOn(c, [6, 9], y);
+    return c;
+  },
+};
+const CAT_STATES = {
+  walk: { frames: (snow) => [0, 1, 2, 3].map((i) => CAT_FRAMES.walk(i, snow)), anim: 'dogf4', period: 1 },
+  sit: { frames: (snow) => [CAT_FRAMES.sit(false, snow), CAT_FRAMES.sit(true, snow)], anim: 'dogflick', period: 5 },
+  lie: { frames: (snow) => [CAT_FRAMES.lie(false, snow), CAT_FRAMES.lie(true, snow)], anim: 'dogflick', period: 7 },
+  sleep: { frames: (snow) => [CAT_FRAMES.sleep(false, snow), CAT_FRAMES.sleep(true, snow)], anim: 'dogf2', period: 4 },
 };
 
+const PETS = {
+  dog: { states: DOG_STATES, palettes: DOG_PALETTES },
+  cat: { states: CAT_STATES, palettes: CAT_PALETTES },
+};
+const PET_STATE_NAMES = ['walk', 'sit', 'lie', 'sleep'];
+
+// "dog: false" is the 0.1.0 way to say "pet: none".
+const petKind = (config) => {
+  if (config.pet === 'none' || PETS[config.pet]) return config.pet;
+  return config.dog === false ? 'none' : 'dog';
+};
+const petPixel = (config) => PET_PIXEL[config.pet_size] || PET_PIXEL.normal;
+const petPalette = (kind, config, outlineColor) => {
+  const presets = PETS[kind].palettes;
+  const palette = { ...(presets[config.pet_color] || presets.default), snow: '#ffffff', outline: outlineColor };
+  const custom = config.pet_colors && typeof config.pet_colors === 'object' ? config.pet_colors : {};
+  Object.keys(presets.default).forEach((role) => {
+    const color = cssColor(custom[role]);
+    if (color) palette[role] = color;
+  });
+  return palette;
+};
+
+// A frame with a one-pixel outline on its left, right and top (never under
+// the feet, which stand on the sand line).
+const outlined = (frame) => {
+  const width = frame[0].length + 2;
+  const out = [Array(width).fill('.')].concat(frame.map((row) => ['.'].concat(row, ['.'])));
+  const filled = (x, y) => out[y] && out[y][x] && out[y][x] !== '.' && out[y][x] !== 'o';
+  out.forEach((row, y) => row.forEach((ch, x) => {
+    if (ch === '.' && (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1))) row[x] = 'o';
+  }));
+  return out;
+};
+
+// One frame as an SVG: one path per colour, horizontal runs merged.
+const spriteSvg = (frame, px, palette) => {
+  const paths = {};
+  frame.forEach((row, y) => {
+    let x = 0;
+    while (x < row.length) {
+      const ch = row[x];
+      let e = x;
+      while (e < row.length && row[e] === ch) e++;
+      if (ch !== '.') paths[ch] = (paths[ch] || '') + `M${x * px} ${y * px}h${(e - x) * px}v${px}h${-(e - x) * px}z`;
+      x = e;
+    }
+  });
+  const w = frame[0].length * px;
+  const h = frame.length * px;
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges">${Object.entries(paths).map(([k, d]) => `<path d="${d}" fill="${palette[ROLE_OF_LETTER[k]]}"/>`).join('')}</svg>`;
+};
+
+// ----------------------------------------------------------------- themes
 // Tones: t1 < t2 < t3 (t3 = brightest allowed behind text), warm sun, cool
 // rain and snow. Large shapes (clouds, fog, sun, moon, flash) stay dark
 // enough that light text over them keeps 4.5:1. Small moving particles
@@ -366,11 +613,68 @@ const TONES = {
     snow: '#c8c0b0', snow2: '#a8a294', rain: '#6f7f93', star: '#e8dcc4', star2: '#9a917f', wind: '#8a8070' },
 };
 
+// Light theme: large shapes a step darker than the paper ground, snow and
+// rain in blue-grey so they show, dark text.
+const TONES_LIGHT = {
+  subtle: { t1: '#e4dbc7', t2: '#dbd1bb', t3: '#d0c5ac', edge: '#d0c5ac', sun: '#f1d993', rays: '#f1d993', sun2: '#efe2bd', moon: '#d0c5ac', sky: '#f6f0e1',
+    snow: '#ccd0d3', snow2: '#ccd0d3', rain: '#ccd0d3', star: '#d0c5ac', star2: '#d0c5ac', wind: '#d0c5ac' },
+  normal: { t1: '#e4dbc7', t2: '#dbd1bb', t3: '#d0c5ac', edge: '#d0c5ac', sun: '#f1d993', rays: '#f1d993', sun2: '#efe2bd', moon: '#d0c5ac', sky: '#f6f0e1',
+    snow: '#8394aa', snow2: '#a9b5c4', rain: '#5f80a3', star: '#8c7f64', star2: '#b3a78d', wind: '#a3977f' },
+  strong: { t1: '#dbd1bb', t2: '#d0c5ac', t3: '#c4b89c', edge: '#b5a788', sun: '#f2c95c', rays: '#eec458', sun2: '#f1dfa8', moon: '#a99b7b', sky: '#f6f0e1',
+    snow: '#8394aa', snow2: '#a9b5c4', rain: '#5f80a3', star: '#8c7f64', star2: '#b3a78d', wind: '#a3977f' },
+};
+const THEMES = {
+  dark: { ground: '#1b1814', text: '#f4ead6', secondaryText: '#b9ab93', sand: '#6e604b', sandEdge: '#cdb48a', petOutline: '#16110d', tones: TONES },
+  light: { ground: '#ece4d2', text: '#2b2620', secondaryText: '#6b6152', sand: '#c2b08c', sandEdge: '#8f7b57', petOutline: '#7d705c', tones: TONES_LIGHT },
+};
+// The tones of the large shapes are defined against the ground, so they
+// move with a custom ground. Particles keep their own colours.
+const GROUND_RELATIVE_TONES = ['t1', 't2', 't3', 'edge', 'sun', 'rays', 'sun2', 'moon', 'sky'];
+const LIGHT_GROUND_LUMINANCE = 0.2;
+
+const prefersDark = (hass) => {
+  const darkMode = hass && hass.themes ? hass.themes.darkMode : undefined;
+  if (typeof darkMode === 'boolean') return darkMode;
+  const scheme = mq('(prefers-color-scheme: dark)');
+  return scheme ? scheme.matches : true;
+};
+const strengthOf = (config) => (TONES[config.weather_strength] ? config.weather_strength : 'normal');
+const tonesMovedWithGround = (tones, fromGround, toGround) => {
+  const moved = { ...tones };
+  GROUND_RELATIVE_TONES.forEach((name) => {
+    moved[name] = rgbToHex(hexToRgb(tones[name]).map((v, i) => v + toGround[i] - fromGround[i]));
+  });
+  return moved;
+};
+// What the card looks like for this configuration: { mode, theme, tones, ground }.
+const resolveLook = (config, hass) => {
+  const customGround = hexToRgb(config.background_color);
+  let mode = config.theme === 'light' || (config.theme === 'auto' && !prefersDark(hass)) ? 'light' : 'dark';
+  if (customGround) mode = luminance(customGround) > LIGHT_GROUND_LUMINANCE ? 'light' : 'dark';
+  const theme = THEMES[mode];
+  const tones = theme.tones[strengthOf(config)];
+  if (customGround) {
+    return { mode, theme, tones: tonesMovedWithGround(tones, hexToRgb(theme.ground), customGround), ground: rgbToHex(customGround) };
+  }
+  return { mode, theme, tones, ground: config.background_color ? String(config.background_color) : theme.ground };
+};
+// "default" and "pixel" are the card's own; anything else is a CSS family.
+const fontFamilyOf = (config) => (!config.font || config.font === 'default' || config.font === 'pixel' ? '' : String(config.font));
+const TEXT_SIZE_STEP = { small: -1, normal: 0, large: 2 };
+
+// ------------------------------------------------------ the weather scene
+// Home Assistant condition -> kind of scene.
+const WX_KIND = {
+  'clear-night': 'clear', sunny: 'clear', partlycloudy: 'partly', cloudy: 'cloudy', exceptional: 'cloudy', fog: 'fog',
+  rainy: 'rain', pouring: 'pour', hail: 'rain', 'snowy-rainy': 'sleet', snowy: 'snow',
+  lightning: 'storm', 'lightning-rainy': 'storm', windy: 'wind', 'windy-variant': 'wind',
+};
+
 // The scene as HTML, on a W x H design grid. One element per shape, CSS
 // transform or opacity keyframes only, stepped. Each element also has a
 // still position, so a frozen frame (static tier, reduced motion, a
 // screenshot) still reads as weather. At most 22 animated elements in the
-// full tier. o = { kind, night, W, H, portrait, strength, tier, offset }.
+// full tier. o = { kind, night, W, H, portrait, strength, tones, tier, offset }.
 const sceneHtml = (o) => {
   const W = o.W;
   const H = o.H;
@@ -382,7 +686,7 @@ const sceneHtml = (o) => {
   const few = (count) => (reduced ? Math.max(1, Math.ceil(count / 2)) : count);
   const slow = reduced ? 1.5 : 1;
   const strength = o.strength === 'subtle' || o.strength === 'strong' ? o.strength : 'normal';
-  const T = TONES[strength];
+  const T = o.tones || TONES[strength];
   // Only "strong" changes the drawing of the large shapes; normal and
   // subtle keep the approved shapes.
   const bold = strength === 'strong';
@@ -593,6 +897,93 @@ const sceneHtml = (o) => {
   return { count: n, html: `<div class="wxin wx-${k}${night ? ' night' : ' day'}" style="--fall:${H + 40}px">${els.join('')}</div>` };
 };
 
+// -------------------------------------------------------- weather sources
+// A source gives a reading: { state, condition, temperature,
+// temperatureUnit, isDay }. "state" is what to show in words (null when
+// there is nothing to read), "condition" one of Home Assistant's condition
+// words or '' when the state is not one. isDay is set only by sources that
+// know it.
+const NO_READING = { state: null, condition: '', temperature: null, temperatureUnit: '' };
+
+const PREFERRED_WEATHER_ENTITIES = ['weather.home', 'weather.forecast_home'];
+const findWeatherEntity = (states) => PREFERRED_WEATHER_ENTITIES.find((id) => states[id])
+  || Object.keys(states).find((id) => id.indexOf('weather.') === 0)
+  || null;
+
+const readEntity = (hass, entityId, conditionMap) => {
+  const entity = entityId && hass && hass.states ? hass.states[entityId] : undefined;
+  if (!entity) return NO_READING;
+  const mapped = conditionMap && hasOwn(conditionMap, entity.state) ? conditionMap[entity.state] : entity.state;
+  const word = String(mapped).toLowerCase();
+  const isCondition = hasOwn(WX_KIND, word);
+  const attributes = entity.attributes || {};
+  return {
+    state: isCondition ? word : entity.state,
+    condition: isCondition ? word : '',
+    temperature: num(attributes.temperature),
+    temperatureUnit: attributes.temperature_unit || '',
+  };
+};
+
+// Open-Meteo, asked by the card itself: free, no key. One answer is shared
+// by every card on the page. The coordinates are rounded to two decimals.
+const OPEN_METEO_URL = 'https://api.open-meteo.com/v1/forecast';
+const OPEN_METEO_REFRESH_MS = 15 * 60 * 1000;
+const OPEN_METEO_RETRY_MS = 2 * 60 * 1000;
+const STRONG_WIND_KMH = 40;
+const WMO_CONDITION = {
+  0: 'sunny', 1: 'sunny', 2: 'partlycloudy', 3: 'cloudy', 45: 'fog', 48: 'fog',
+  51: 'rainy', 53: 'rainy', 55: 'rainy', 56: 'snowy-rainy', 57: 'snowy-rainy',
+  61: 'rainy', 63: 'rainy', 65: 'pouring', 66: 'snowy-rainy', 67: 'snowy-rainy',
+  71: 'snowy', 73: 'snowy', 75: 'snowy', 77: 'snowy', 80: 'rainy', 81: 'rainy', 82: 'pouring', 85: 'snowy', 86: 'snowy',
+  95: 'lightning-rainy', 96: 'lightning-rainy', 99: 'lightning-rainy',
+};
+const openMeteoCondition = (current) => {
+  const code = current.weather_code;
+  const dry = code <= 3;
+  if (dry && num(current.wind_speed_10m) >= STRONG_WIND_KMH) return code <= 1 ? 'windy' : 'windy-variant';
+  if (code <= 1 && current.is_day === 0) return 'clear-night';
+  return WMO_CONDITION[code] || 'exceptional';
+};
+const openMeteo = { place: '', reading: null, askedAt: 0, listeners: new Set() };
+const askOpenMeteo = (place, latitude, longitude, fahrenheit) => {
+  openMeteo.askedAt = Date.now();
+  if (!window.fetch) return;
+  const url = `${OPEN_METEO_URL}?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,weather_code,is_day,wind_speed_10m${fahrenheit ? '&temperature_unit=fahrenheit' : ''}`;
+  window.fetch(url)
+    .then((response) => (response.ok ? response.json() : null))
+    .then((answer) => {
+      if (!answer || !answer.current || place !== openMeteo.place) return;
+      const condition = openMeteoCondition(answer.current);
+      openMeteo.reading = {
+        state: condition,
+        condition,
+        temperature: num(answer.current.temperature_2m),
+        temperatureUnit: fahrenheit ? '°F' : '°C',
+        isDay: answer.current.is_day === 1,
+      };
+      openMeteo.listeners.forEach((notify) => notify());
+    })
+    .catch(() => { /* keep the last answer, ask again later */ });
+};
+const readOpenMeteo = (hass) => {
+  const home = (hass && hass.config) || {};
+  const latitude = num(home.latitude);
+  const longitude = num(home.longitude);
+  const waiting = { ...NO_READING, state: 'unavailable' };
+  if (latitude === null || longitude === null) return waiting;
+  const fahrenheit = String((home.unit_system && home.unit_system.temperature) || '').indexOf('F') >= 0;
+  const place = `${latitude.toFixed(2)},${longitude.toFixed(2)},${fahrenheit ? 'F' : 'C'}`;
+  if (place !== openMeteo.place) {
+    openMeteo.place = place;
+    openMeteo.reading = null;
+    openMeteo.askedAt = 0;
+  }
+  const patience = openMeteo.reading ? OPEN_METEO_REFRESH_MS : OPEN_METEO_RETRY_MS;
+  if (Date.now() - openMeteo.askedAt > patience) askOpenMeteo(place, latitude.toFixed(2), longitude.toFixed(2), fahrenheit);
+  return openMeteo.reading || waiting;
+};
+
 // ------------------------------------------------------ capability tiers
 // full    : everything moves.
 // reduced : fewer particles, slower, no flashes, pulses or twinkles, the dog
@@ -603,7 +994,6 @@ const sceneHtml = (o) => {
 //           motion.
 let MEASURED_SLOW = false; // shared by every card on the page
 let MEASURING = false;
-const mq = (q) => (window.matchMedia ? window.matchMedia(q) : null);
 const cssAnimations = () => {
   try {
     const s = document.documentElement.style;
@@ -639,11 +1029,23 @@ const pxOf = (v) => {
 
 let UID = 0;
 
+const DEFAULT_CONFIG = {
+  source: 'entity', sun_entity: 'sun.sun', height: '240px', dog: true, show_clock: true, show_condition: true, show_temperature: true,
+  pet_size: 'normal', pet_color: 'default', theme: 'auto', font: 'default', text_size: 'normal',
+  weather_strength: 'normal', performance: 'auto',
+};
+const validateConfig = (config) => {
+  const fail = (message) => { throw new Error(`pixel-weather-card: ${message}`); };
+  if (!config || typeof config !== 'object') fail('invalid configuration');
+  if (config.source !== undefined && config.source !== 'entity' && config.source !== 'open-meteo') fail('"source" must be entity or open-meteo');
+  if (config.entity !== undefined && (typeof config.entity !== 'string' || config.entity.indexOf('.') < 1)) fail('"entity" must be an entity id, for example weather.home');
+  if (config.cards !== undefined && !Array.isArray(config.cards)) fail('"cards" must be a list of card configurations');
+  if (config.condition_map !== undefined && (!config.condition_map || typeof config.condition_map !== 'object' || Array.isArray(config.condition_map))) fail('"condition_map" must map states to conditions');
+};
+
 class PixelWeatherCard extends HTMLElement {
   static getStubConfig(hass) {
-    const ids = Object.keys((hass && hass.states) || {});
-    const weather = ids.find((id) => id.indexOf('weather.') === 0) || 'weather.home';
-    return { entity: weather };
+    return { entity: findWeatherEntity((hass && hass.states) || {}) || 'weather.home' };
   }
 
   static async getConfigElement() {
@@ -663,18 +1065,13 @@ class PixelWeatherCard extends HTMLElement {
   }
 
   setConfig(config) {
-    if (!config || typeof config !== 'object') throw new Error('pixel-weather-card: invalid configuration');
-    if (!config.entity) throw new Error('pixel-weather-card: "entity" is required (a weather.* entity)');
-    if (String(config.entity).indexOf('weather.') !== 0) throw new Error('pixel-weather-card: "entity" must be a weather.* entity');
-    if (config.cards !== undefined && !Array.isArray(config.cards)) throw new Error('pixel-weather-card: "cards" must be a list of card configurations');
+    validateConfig(config);
     const old = this._config;
-    this._config = {
-      sun_entity: 'sun.sun', height: '240px', dog: true, show_clock: true, show_condition: true, show_temperature: true,
-      weather_strength: 'normal', performance: 'auto', ...config,
-    };
+    this._config = { ...DEFAULT_CONFIG, ...config };
     this._wxKey = null;
-    this._dogKey = null;
+    this._petKey = null;
     this._ovKey = null;
+    this._lookKey = null;
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
       this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="root"><div class="stage"><div class="wx"></div><div class="doglayer"></div></div><div class="fg"><div class="ov"></div><div class="cards"></div></div></div>`;
@@ -690,9 +1087,9 @@ class PixelWeatherCard extends HTMLElement {
     (this._children || []).forEach((el) => { el.hass = hass; });
     if (!this._config) return;
     const c = this._config;
-    const watched = [c.entity, c.sun_entity, c.temperature_entity];
+    const watched = [this._entityId(), c.sun_entity, c.temperature_entity];
     const same = prev && watched.every((id) => !id || prev.states[id] === hass.states[id])
-      && langOf(prev) === langOf(hass);
+      && langOf(prev) === langOf(hass) && prefersDark(prev) === prefersDark(hass);
     if (!same) this._render();
   }
 
@@ -736,7 +1133,7 @@ class PixelWeatherCard extends HTMLElement {
       let i = 0;
       this._tick = setInterval(() => {
         i += 1;
-        if (i % 3 === 0) this._dogNext();
+        if (i % 3 === 0) this._petNext();
         this._render();
       }, 10000);
     }
@@ -757,16 +1154,19 @@ class PixelWeatherCard extends HTMLElement {
     if (this._io) this._io.observe(this);
     const rm = mq('(prefers-reduced-motion: reduce)');
     if (rm && !this._onRm) {
-      this._onRm = () => { this._wxKey = null; this._dogKey = null; this._render(); };
+      this._onRm = () => { this._wxKey = null; this._petKey = null; this._render(); };
       if (rm.addEventListener) rm.addEventListener('change', this._onRm);
       else if (rm.addListener) rm.addListener(this._onRm);
       this._rm = rm;
     }
+    if (!this._onWeatherAnswer) this._onWeatherAnswer = () => this._render();
+    openMeteo.listeners.add(this._onWeatherAnswer);
     this._render();
     this._measure();
   }
 
   disconnectedCallback() {
+    openMeteo.listeners.delete(this._onWeatherAnswer);
     clearInterval(this._tick);
     this._tick = null;
     if (this._ro) this._ro.disconnect();
@@ -910,20 +1310,40 @@ class PixelWeatherCard extends HTMLElement {
     return h < noon - dayLen / 2 || h > noon + dayLen / 2;
   }
 
+  // The entity that gives the weather: the configured one, or else one the
+  // card finds itself. None with the built-in Open-Meteo source.
+  _entityId() {
+    const c = this._config;
+    if (c.source === 'open-meteo') return null;
+    if (c.entity) return c.entity;
+    const states = (this._hass && this._hass.states) || {};
+    if (!this._foundEntity || !states[this._foundEntity]) this._foundEntity = findWeatherEntity(states);
+    return this._foundEntity;
+  }
+
+  _reading() {
+    const c = this._config;
+    if (c.source === 'open-meteo') return readOpenMeteo(this._hass);
+    return readEntity(this._hass, this._entityId(), c.condition_map);
+  }
+
   _weather() {
-    const w = this._st(this._config.entity);
-    const cond = w && !KO.has(w.state) ? w.state : '';
+    const reading = this._reading();
     const sun = this._st(this._config.sun_entity);
     let night;
     if (sun && !KO.has(sun.state)) night = sun.state === 'below_horizon';
-    else if (cond === 'clear-night') night = true;
+    else if (reading.isDay !== undefined) night = !reading.isDay;
+    else if (reading.condition === 'clear-night') night = true;
     else night = this._isNight(new Date());
-    return { cond, state: w ? w.state : null, kind: WX_KIND[cond] || 'none', night };
+    return { reading, state: reading.state, kind: WX_KIND[reading.condition] || 'none', night };
   }
 
   _condWord(wx) {
     const S = tr(this._hass);
-    if (!wx.state) return this._hass ? S.missing : '';
+    if (!wx.state) {
+      if (!this._hass) return '';
+      return this._entityId() ? S.missing : S.nosource;
+    }
     const key = KO.has(wx.state) ? (wx.state === 'unknown' ? 'unknown' : 'unavailable') : wx.state;
     const loc = this._hass && this._hass.localize;
     if (loc) {
@@ -936,7 +1356,7 @@ class PixelWeatherCard extends HTMLElement {
     return S.cond[key] || key;
   }
 
-  _temperature() {
+  _temperature(reading) {
     const c = this._config;
     let v = null;
     let unit = '';
@@ -946,11 +1366,8 @@ class PixelWeatherCard extends HTMLElement {
       unit = (s.attributes && s.attributes.unit_of_measurement) || '';
     }
     if (v === null) {
-      const w = this._st(c.entity);
-      if (w && w.attributes) {
-        v = num(w.attributes.temperature);
-        unit = w.attributes.temperature_unit || '';
-      }
+      v = reading.temperature;
+      unit = reading.temperatureUnit;
     }
     if (v === null) return null;
     if (!unit) unit = (this._hass && this._hass.config && this._hass.config.unit_system && this._hass.config.unit_system.temperature) || '°C';
@@ -996,17 +1413,42 @@ class PixelWeatherCard extends HTMLElement {
     stage.style.transform = `scale(${L.s})`;
     stage.style.webkitTransform = `scale(${L.s})`;
 
+    const look = resolveLook(c, this._hass);
+    this._applyLook(look);
     const wx = this._weather();
-    const wxKey = `${wx.kind}|${wx.night}|${tier}|${c.weather_strength}|${L.lw}x${L.lh}|${c.time_offset || 0}`;
+    const wxKey = `${wx.kind}|${wx.night}|${tier}|${c.weather_strength}|${look.mode}|${look.ground}|${L.lw}x${L.lh}|${c.time_offset || 0}`;
     if (wxKey !== this._wxKey) {
       this._wxKey = wxKey;
-      const sc = sceneHtml({ kind: wx.kind, night: wx.night, W: L.lw, H: L.lh, portrait: L.portrait, strength: c.weather_strength, tier, offset: Number(c.time_offset) || 0, uid: this._uid });
+      const sc = sceneHtml({ kind: wx.kind, night: wx.night, W: L.lw, H: L.lh, portrait: L.portrait, strength: c.weather_strength, tones: look.tones, tier, offset: Number(c.time_offset) || 0, uid: this._uid });
       this._wxCount = sc.count;
       stage.querySelector('.wx').innerHTML = sc.html;
     }
-    this._placeDog(L, wx, tier);
+    this._placePet(L, wx, tier, look);
     this._overlay(L, wx);
     if (tierChanged) this._measure();
+  }
+
+  // Colours and font go to the stylesheet as CSS variables. A card option
+  // is written to the public variable, so it wins over a theme's value.
+  _applyLook(look) {
+    const c = this._config;
+    const key = JSON.stringify([look.mode, look.ground, c.background_color, c.text_color, c.secondary_text_color, c.font]);
+    if (key === this._lookKey) return;
+    this._lookKey = key;
+    const root = this.shadowRoot.querySelector('.root');
+    const set = (name, value) => {
+      if (value) root.style.setProperty(name, String(value)); else root.style.removeProperty(name);
+    };
+    set('--pwc-ground', look.ground);
+    set('--pwc-text', look.theme.text);
+    set('--pwc-secondary-text', look.theme.secondaryText);
+    set('--pwc-sand', look.theme.sand);
+    set('--pwc-sand-edge', look.theme.sandEdge);
+    set('--pwc-font', fontFamilyOf(c));
+    set('--pixel-weather-ground', c.background_color ? look.ground : '');
+    set('--pixel-weather-text-color', c.text_color);
+    set('--pixel-weather-secondary-text-color', c.secondary_text_color);
+    this.setAttribute('data-theme', look.mode);
   }
 
   _overlay(L, wx) {
@@ -1014,17 +1456,21 @@ class PixelWeatherCard extends HTMLElement {
     const ov = this.shadowRoot.querySelector('.ov');
     const clock = c.show_clock !== false ? this._clockText() : null;
     const word = c.show_condition !== false ? this._condWord(wx) : '';
-    const temp = c.show_temperature !== false ? this._temperature() : null;
+    const temp = c.show_temperature !== false ? this._temperature(wx.reading) : null;
     // Pixel size of the numerals grows with the card (2 to 6 screen px).
-    const px = clamp(Math.round(L.H / 90), 2, 6);
-    const key = `${clock && clock.main}|${clock && clock.suffix}|${word}|${temp}|${px}`;
+    const px = clamp(clamp(Math.round(L.H / 90), 2, 6) + (TEXT_SIZE_STEP[c.text_size] || 0), 2, 8);
+    const pixelWord = c.font === 'pixel' && word ? pixelCapitals(word) : null;
+    const key = `${clock && clock.main}|${clock && clock.suffix}|${word}|${temp}|${px}|${pixelWord !== null}`;
     if (key === this._ovKey) return;
     this._ovKey = key;
     if (!clock && !word && !temp) { ov.innerHTML = ''; ov.style.display = 'none'; return; }
     ov.style.display = '';
     const tpx = Math.max(2, px - 1);
+    let wordHtml = '';
+    if (pixelWord !== null) wordHtml = `<span class="cond">${pixText(pixelWord, Math.max(2, Math.round(px / 2)))}</span>`;
+    else if (word) wordHtml = `<span class="cond" style="font-size:${clamp(Math.round(px * 3.6), 12, c.text_size === 'large' ? 30 : 22)}px">${esc(word)}</span>`;
     ov.innerHTML = `${clock ? `<div class="clock">${pixText(clock.main, px)}${clock.suffix ? pixText(clock.suffix, Math.max(1, Math.round(px / 2)), 'ampm') : ''}</div>` : ''}
-      ${temp || word ? `<div class="line">${temp ? `<span class="temp">${pixText(temp, tpx)}</span>` : ''}${word ? `<span class="cond" style="font-size:${clamp(Math.round(px * 3.6), 12, 22)}px">${esc(word)}</span>` : ''}</div>` : ''}`;
+      ${temp || word ? `<div class="line">${temp ? `<span class="temp">${pixText(temp, tpx)}</span>` : ''}${wordHtml}</div>` : ''}`;
   }
 
   // -------------------------------------------------------------- cards
@@ -1074,10 +1520,10 @@ class PixelWeatherCard extends HTMLElement {
     });
   }
 
-  // ---------------------------------------------------------------- dog
+  // ---------------------------------------------------------------- pet
 
-  _dogNext() {
-    const d = this._dog || (this._dog = { state: 'sit', x: null, to: null, dir: 1, n: 0 });
+  _petNext() {
+    const d = this._pet || (this._pet = { state: 'sit', x: null, to: null, dir: 1, n: 0 });
     d.n += 1;
     if (d.state === 'walk' && d.to !== null) d.x = d.to;
     d.to = null;
@@ -1086,40 +1532,45 @@ class PixelWeatherCard extends HTMLElement {
 
   // A mood that overrides the 30-second cycle: forced (preview) or asleep
   // between 22:00 and 07:00, Home Assistant's time zone.
-  _dogMood() {
-    const forced = this._config.dog_state;
-    if (forced && DOG_STATES[forced]) return forced;
+  _petMood() {
+    const forced = this._config.pet_state || this._config.dog_state;
+    if (PET_STATE_NAMES.indexOf(forced) >= 0) return forced;
     const h = this._hm(new Date()).h;
     if (h >= 22 || h < 7) return 'sleep';
     return null;
   }
 
-  _placeDog(L, wx, tier) {
+  _placePet(L, wx, tier, look) {
+    const c = this._config;
     const layer = this._stage().querySelector('.doglayer');
-    if (!this._config.dog) {
-      if (this._dogKey !== '') { layer.innerHTML = ''; this._dogKey = ''; }
-      return;
-    }
-    if (!this._dog) this._dogNext();
-    const d = this._dog;
+    const noPet = () => {
+      if (this._petKey !== '') { layer.innerHTML = ''; this._petKey = ''; }
+    };
+    const kind = petKind(c);
+    if (kind === 'none') { noPet(); return; }
+    const states = PETS[kind].states;
+    const px = petPixel(c);
+    const withOutline = look.mode === 'light';
+    const sizeOf = (frames) => ({
+      w: (frames[0][0].length + (withOutline ? 2 : 0)) * px,
+      h: (frames[0].length + (withOutline ? 1 : 0)) * px,
+    });
+    if (!this._pet) this._petNext();
+    const d = this._pet;
     const anim = tier !== 'static';
-    const mood = this._dogMood();
+    const mood = this._petMood();
     if (mood && mood !== 'walk') d.to = null;
     let state = mood || d.state;
     if (state === 'walk' && tier !== 'full') state = 'sit';
     const snow = wx.kind === 'snow' || wx.kind === 'sleet';
-    let frames = DOG_STATES[state].frames(snow);
-    let w = frames[0][0].length * DOG_PX;
-    let h = frames[0].length * DOG_PX;
+    let frames = states[state].frames(snow);
+    let size = sizeOf(frames);
     // It lives on a thin sand band along the bottom edge.
     const band = L.lh - 8;
     const zone = { from: 10, to: L.lw - 10 };
-    if (zone.to - zone.from < w + 4 || band < h + 10) {
-      if (this._dogKey !== '') { layer.innerHTML = ''; this._dogKey = ''; }
-      return;
-    }
+    if (zone.to - zone.from < size.w + 4 || band < size.h + 10) { noPet(); return; }
     const lo = zone.from;
-    const hi = zone.to - w;
+    const hi = zone.to - size.w;
     if (d.x === null || d.x < lo || d.x > hi) d.x = Math.round(lo + (hi - lo) * (0.55 + 0.35 * rnd(d.n + 7)));
     if (state === 'walk' && d.to === null) {
       // A slow walk to the other half of the band.
@@ -1130,21 +1581,24 @@ class PixelWeatherCard extends HTMLElement {
     if (d.to !== null && (d.to < lo || d.to > hi)) d.to = clamp(d.to, lo, hi);
     if (state === 'walk' && (d.to === null || Math.abs(d.to - d.x) < 12)) {
       state = 'sit';
-      frames = DOG_STATES.sit.frames(snow);
-      w = frames[0][0].length * DOG_PX;
-      h = frames[0].length * DOG_PX;
+      frames = states.sit.frames(snow);
+      size = sizeOf(frames);
     }
-    const top = Math.round(band - h);
-    const key = `${state}|${d.x}|${d.to}|${d.dir}|${top}|${snow}|${anim}|${L.lw}x${L.lh}`;
-    if (key === this._dogKey) return;
-    this._dogKey = key;
-    const st = DOG_STATES[state];
+    const top = Math.round(band - size.h);
+    const coat = `${kind}|${px}|${look.mode}|${c.pet_color}|${JSON.stringify(c.pet_colors || '')}`;
+    const timeOffset = Number(c.time_offset) || 0;
+    const key = `${state}|${d.x}|${d.to}|${d.dir}|${top}|${snow}|${anim}|${L.lw}x${L.lh}|${coat}|${timeOffset}`;
+    if (key === this._petKey) return;
+    this._petKey = key;
+    const st = states[state];
     const n = frames.length;
-    const frameHtml = frames.map((f, i) => {
-      const delay = st.anim ? `animation-delay:-${(((n - i) % n) / n * st.period).toFixed(2)}s;` : '';
-      return `<i class="dogf${i ? '' : ' first'}${st.anim ? ` ${st.anim}` : ''}" style="${delay}animation-duration:${st.period}s">${dogSvg(f)}</i>`;
+    const palette = petPalette(kind, c, look.theme.petOutline);
+    const frameHtml = frames.map((frame, i) => {
+      const delay = st.anim ? `animation-delay:-${(((n - i) % n) / n * st.period + timeOffset).toFixed(2)}s;` : '';
+      const svg = spriteSvg(withOutline ? outlined(frame) : frame, px, palette);
+      return `<i class="dogf${i ? '' : ' first'}${st.anim ? ` ${st.anim}` : ''}" style="${delay}animation-duration:${st.period}s">${svg}</i>`;
     }).join('');
-    // Walking: CSS moves the dog in steps (about 3 per second), then it sits.
+    // Walking: CSS moves the pet in steps (about 3 per second), then it sits.
     let move = '';
     if (state === 'walk' && d.to !== null && d.to !== d.x) {
       const dist = Math.abs(d.to - d.x);
@@ -1152,7 +1606,7 @@ class PixelWeatherCard extends HTMLElement {
       move = `--walk:${d.to - d.x}px;animation:dogwalk ${dur.toFixed(1)}s steps(${Math.round(dur * 3)}) 1 forwards`;
     }
     const zz = state === 'sleep' ? `<i class="zz">${pixText('z', 2)}</i>` : '';
-    layer.innerHTML = `<div class="band" style="top:${band}px"></div><div class="dog" style="left:${d.x}px;top:${top}px;width:${w}px;height:${h}px">
+    layer.innerHTML = `<div class="band" style="top:${band}px"></div><div class="dog" style="left:${d.x}px;top:${top}px;width:${size.w}px;height:${size.h}px">
       <div class="dogmove" style="${move}"><div class="dogface" style="transform:scaleX(${d.dir})">${frameHtml}</div>${zz}</div></div>`;
     const mover = layer.querySelector('.dogmove');
     if (move) {
@@ -1189,8 +1643,8 @@ const STYLE = `
   }
   .root {
     position: relative; overflow: hidden; box-sizing: border-box;
-    background: var(--pixel-weather-ground, #1b1814);
-    color: var(--pixel-weather-text-color, #f4ead6);
+    background: var(--pixel-weather-ground, var(--pwc-ground, #1b1814));
+    color: var(--pixel-weather-text-color, var(--pwc-text, #f4ead6));
     border-radius: var(--ha-card-border-radius, 12px);
     border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color, transparent));
     box-shadow: var(--ha-card-box-shadow, none);
@@ -1212,15 +1666,15 @@ const STYLE = `
     padding: 12px 14px 4px; pointer-events: none;
   }
   .ov .px { display: block; }
-  .clock { display: -webkit-box; display: flex; -webkit-box-align: end; align-items: flex-end; color: var(--pixel-weather-text-color, #f4ead6); }
-  .clock .ampm { margin-left: 6px; color: var(--pixel-weather-secondary-text-color, #b9ab93); }
+  .clock { display: -webkit-box; display: flex; -webkit-box-align: end; align-items: flex-end; color: var(--pixel-weather-text-color, var(--pwc-text, #f4ead6)); }
+  .clock .ampm { margin-left: 6px; color: var(--pixel-weather-secondary-text-color, var(--pwc-secondary-text, #b9ab93)); }
   .line { display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center; margin-top: 8px; }
-  .temp { color: var(--pixel-weather-text-color, #f4ead6); margin-right: 10px; }
-  .cond { color: var(--pixel-weather-secondary-text-color, #b9ab93); line-height: 1.2; }
+  .temp { color: var(--pixel-weather-text-color, var(--pwc-text, #f4ead6)); margin-right: 10px; }
+  .cond { color: var(--pixel-weather-secondary-text-color, var(--pwc-secondary-text, #b9ab93)); line-height: 1.2; font-family: var(--pwc-font, inherit); }
   .cards { padding: 8px; pointer-events: none; }
   .child { pointer-events: auto; }
   .child + .child { margin-top: 8px; }
-  .note { pointer-events: auto; color: var(--pixel-weather-text-color, #f4ead6); background: #1b1814; padding: 8px; font-size: 14px; }
+  .note { pointer-events: auto; color: var(--pixel-weather-text-color, var(--pwc-text, #f4ead6)); background: var(--pwc-ground, #1b1814); padding: 8px; font-size: 14px; }
 
   /* ---- weather scene (behind everything, never touchable) ---- */
   .wxin { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; overflow: hidden; }
@@ -1260,14 +1714,14 @@ const STYLE = `
   /* One dim double flash of the sky tone every 30 seconds, never white. */
   @keyframes wxflash { 0% { opacity: 0; } 96% { opacity: 1; } 96.6% { opacity: 0; } 97.4% { opacity: .7; } 98% { opacity: 0; } 100% { opacity: 0; } }
 
-  /* ---- the dog: never touchable ---- */
-  .band { position: absolute; left: 0; right: 0; height: 4px; background: #6e604b; border-top: 2px solid #cdb48a; box-sizing: border-box; }
+  /* ---- the pet: never touchable ---- */
+  .band { position: absolute; left: 0; right: 0; height: 4px; background: var(--pwc-sand, #6e604b); border-top: 2px solid var(--pwc-sand-edge, #cdb48a); box-sizing: border-box; }
   .dog { position: absolute; }
   .dogmove, .dogface { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
   .dogf { position: absolute; left: 0; bottom: 0; display: block; opacity: 0; }
   .dogf.first { opacity: 1; }
   .dogf svg { display: block; }
-  .zz { position: absolute; right: -6px; top: -8px; color: #b9ab93; opacity: 0; }
+  .zz { position: absolute; right: -6px; top: -8px; color: var(--pwc-secondary-text, #b9ab93); opacity: 0; }
   .anim .dogf.dogf2 { animation-name: dogf2; animation-timing-function: steps(1, end); animation-iteration-count: infinite; }
   .anim .dogf.dogf4 { animation-name: dogf4; animation-timing-function: steps(1, end); animation-iteration-count: infinite; }
   .anim .dogf.dogwag { animation-name: dogwag0; animation-timing-function: steps(1, end); animation-iteration-count: infinite; animation-delay: 0s !important; }
@@ -1309,27 +1763,34 @@ const ensureHaForm = async () => {
   await Promise.race([attempt, new Promise((r) => setTimeout(r, 3000))]);
 };
 
-const EDITOR_DEFAULTS = {
-  sun_entity: 'sun.sun', height: '240px', dog: true, show_clock: true, show_condition: true, show_temperature: true,
-  weather_strength: 'normal', performance: 'auto',
-};
+const EDITOR_DEFAULTS = { ...DEFAULT_CONFIG, pet: 'dog' };
 
-const editorSchema = (S) => [
-  { name: 'entity', required: true, selector: { entity: { domain: 'weather' } } },
-  { name: 'temperature_entity', selector: { entity: { domain: 'sensor', device_class: 'temperature' } } },
-  { name: 'sun_entity', selector: { entity: { domain: 'sun' } } },
-  { name: 'height', selector: { text: {} } },
-  {
-    type: 'grid', name: '', schema: [
-      { name: 'dog', selector: { boolean: {} } },
-      { name: 'show_clock', selector: { boolean: {} } },
-      { name: 'show_condition', selector: { boolean: {} } },
-      { name: 'show_temperature', selector: { boolean: {} } },
-    ],
-  },
-  { name: 'weather_strength', selector: { select: { mode: 'dropdown', options: ['subtle', 'normal', 'strong'].map((v) => ({ value: v, label: S.opt[v] })) } } },
-  { name: 'performance', selector: { select: { mode: 'dropdown', options: ['auto', 'high', 'low', 'static'].map((v) => ({ value: v, label: S.opt[v] })) } } },
-];
+const dropdown = (name, values, labels, extra) => ({
+  name,
+  selector: { select: { mode: 'dropdown', options: values.map((value) => ({ value, label: labels[value] || value })), ...(extra || {}) } },
+});
+const toggle = (name) => ({ name, selector: { boolean: {} } });
+const sideBySide = (fields) => ({ type: 'grid', name: '', schema: fields });
+
+const editorSchema = (S, config) => {
+  const pet = petKind(config);
+  const themeLabels = { ...S.opt, auto: S.opt.follow };
+  return [
+    dropdown('source', ['entity', 'open-meteo'], S.opt),
+    ...(config.source === 'open-meteo' ? [] : [{ name: 'entity', selector: { entity: { domain: 'weather' } } }]),
+    { name: 'temperature_entity', selector: { entity: { domain: 'sensor', device_class: 'temperature' } } },
+    { name: 'sun_entity', selector: { entity: { domain: 'sun' } } },
+    { name: 'height', selector: { text: {} } },
+    sideBySide([dropdown('pet', ['dog', 'cat', 'none'], S.opt), dropdown('pet_size', ['small', 'normal', 'large'], S.opt)]),
+    ...(pet === 'none' ? [] : [dropdown('pet_color', Object.keys(PETS[pet].palettes), S.color[pet])]),
+    sideBySide([toggle('show_clock'), toggle('show_condition'), toggle('show_temperature')]),
+    sideBySide([dropdown('theme', ['dark', 'light', 'auto'], themeLabels), dropdown('text_size', ['small', 'normal', 'large'], S.opt)]),
+    { name: 'background_color', selector: { text: {} } },
+    dropdown('font', ['default', 'pixel', 'monospace', 'serif'], S.opt, { custom_value: true }),
+    dropdown('weather_strength', ['subtle', 'normal', 'strong'], S.opt),
+    dropdown('performance', ['auto', 'high', 'low', 'static'], S.opt),
+  ];
+};
 
 class PixelWeatherCardEditor extends HTMLElement {
   setConfig(config) {
@@ -1352,19 +1813,21 @@ class PixelWeatherCardEditor extends HTMLElement {
     const S = tr(this._hass);
     const form = this.shadowRoot.querySelector('ha-form');
     form.hass = this._hass;
-    form.schema = editorSchema(S);
-    form.data = { ...EDITOR_DEFAULTS, ...this._config };
+    form.schema = editorSchema(S, this._config);
+    form.data = { ...EDITOR_DEFAULTS, ...this._config, pet: petKind(this._config) };
     form.computeLabel = (s) => S.label[s.name] || s.name;
     form.computeHelper = (s) => S.helper[s.name] || '';
-    this.shadowRoot.querySelector('.hint').textContent = langOf(this._hass) === 'fr'
-      ? 'Les cartes incluses (cards:) se règlent dans l\u2019éditeur YAML.'
-      : 'Child cards (cards:) are set in the YAML editor.';
+    this.shadowRoot.querySelector('.hint').textContent = S.yamlOnly;
   }
 
   _changed(ev) {
     ev.stopPropagation();
     const before = this._config;
     const value = { ...before, ...((ev.detail && ev.detail.value) || {}) };
+    // "pet" replaces the 0.1.0 "dog" switch; a preset belongs to one pet.
+    if (value.pet === undefined) value.pet = petKind(before);
+    delete value.dog;
+    if (value.pet !== petKind(before)) delete value.pet_color;
     // Keep the YAML short: drop empty values, and defaults the user never set.
     Object.keys(value).forEach((k) => {
       if (value[k] === '' || value[k] === undefined || value[k] === null) delete value[k];
@@ -1384,7 +1847,7 @@ if (!window.customCards.some((c) => c.type === PWC_TAG)) {
     name: 'Pixel Weather Card',
     description: 'Animated pixel-art weather backdrop for Home Assistant dashboards, with an optional pixel dog.',
     preview: true,
-    documentationURL: 'https://github.com/OWNER/pixel-weather-card',
+    documentationURL: 'https://github.com/aperrot42/pixel-weather-card',
   });
 }
 // eslint-disable-next-line no-console

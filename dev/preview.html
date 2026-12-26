@@ -18,6 +18,16 @@
     strength=subtle | normal | strong        weather_strength
     perf=auto | high | low | static          performance (tier)
     dog=0 | 1 | sit | walk | lie | sleep     off, on, or a forced state
+    pet=dog | cat | none, petsize=small | normal | large,
+    petcolor=<preset>, coat=<colour>         the pet (coat sets pet_colors.coat)
+    theme=dark | light | auto                theme; hadark=0 makes the mock
+                       Home Assistant report a light theme (for theme=auto)
+    bg=<colour>        background_color (hex without the #, or a CSS word)
+    font=default | pixel | <css family>, textsize=small | normal | large
+    source=open-meteo  the built-in Open-Meteo source (asks the internet)
+    entity=<id> | auto the entity option; "auto" leaves it out. A mock
+                       sensor.sky with the state "Rain" exists for
+                       entity=sensor.sky&map=1 (condition_map)
     size=WxH           draw the card in a box of that many CSS pixels, as in
                        a sections view (layout "grid"); default: the card
                        fills the window as in a panel view
@@ -26,9 +36,12 @@
     cards=1            two mock child cards on top of the scene
     lang=en | fr       Home Assistant language (default en)
     clock=0, word=0, temp=0                  switch off overlay parts
-    t=<seconds>        shift the weather animations by that many seconds
+    t=<seconds>        shift the animations by that many seconds
+    now=HH:MM          freeze the clock at that time (UTC), for repeatable
+                       pictures
     test=1             self-test: taps never reach the scene or the dog, a
-                       child card does, the editor builds, bad configs throw.
+                       child card does, the editor builds, bad configs throw,
+                       the entity is found, mapped states and themes work.
                        PASS / FAIL lines in a panel, in the console and in
                        the page title ("PWC TEST PASS" or "PWC TEST FAIL").
 -->
@@ -57,18 +70,28 @@
   const night = q.get('night') === '1';
   const lang = q.get('lang') || 'en';
 
+  const frozen = (q.get('now') || '').match(/^(\d\d):(\d\d)$/);
+  if (frozen) {
+    const RealDate = Date;
+    const at = RealDate.UTC(2026, 5, 21, Number(frozen[1]), Number(frozen[2]));
+    window.Date = class extends RealDate {
+      constructor(...args) { if (args.length) super(...args); else super(at); }
+    };
+  }
+
   // ---- mock Home Assistant
   const states = {};
   const set = (id, state, attributes) => { states[id] = { entity_id: id, state: String(state), attributes: attributes || {} }; };
   if (cond !== 'missing') set('weather.home', cond, { temperature: 3.4, temperature_unit: '°C', friendly_name: 'Home' });
   if (q.get('nosun') !== '1') set('sun.sun', night ? 'below_horizon' : 'above_horizon');
   set('sensor.outdoor_temperature', '-2.5', { unit_of_measurement: '°C', device_class: 'temperature' });
+  set('sensor.sky', 'Rain');
   const hass = {
     states,
     language: lang,
     locale: { language: lang, time_format: '24', number_format: 'language' },
     config: { time_zone: 'UTC', latitude: 46, longitude: 6.5, unit_system: { temperature: '°C' } },
-    themes: { darkMode: true },
+    themes: { darkMode: q.get('hadark') !== '0' },
     // Returns nothing, as when a translation is missing: the card's own
     // table is used.
     localize: () => '',
@@ -94,9 +117,21 @@
 
   // ---- the card
   const dogP = q.get('dog');
+  const bg = q.get('bg');
+  const entity = q.get('entity') || 'weather.home';
   const config = {
     type: 'custom:pixel-weather-card',
-    entity: 'weather.home',
+    ...(entity === 'auto' ? {} : { entity }),
+    ...(q.get('map') === '1' ? { condition_map: { Rain: 'rainy' } } : {}),
+    ...(q.get('source') ? { source: q.get('source') } : {}),
+    ...(q.get('pet') ? { pet: q.get('pet') } : {}),
+    ...(q.get('petsize') ? { pet_size: q.get('petsize') } : {}),
+    ...(q.get('petcolor') ? { pet_color: q.get('petcolor') } : {}),
+    ...(q.get('coat') ? { pet_colors: { coat: q.get('coat') } } : {}),
+    ...(q.get('theme') ? { theme: q.get('theme') } : {}),
+    ...(bg ? { background_color: /^[0-9a-f]{3,6}$/i.test(bg) ? `#${bg}` : bg } : {}),
+    ...(q.get('font') ? { font: q.get('font') } : {}),
+    ...(q.get('textsize') ? { text_size: q.get('textsize') } : {}),
     ...(q.get('strength') ? { weather_strength: q.get('strength') } : {}),
     ...(q.get('perf') ? { performance: q.get('perf') } : {}),
     ...(dogP === '0' ? { dog: false } : {}),
@@ -187,14 +222,14 @@
 
   // 3. The dog.
   const dog = sr.querySelector('.dog');
-  if (config.dog === false) {
-    check('dog switched off: no dog drawn', !dog);
+  if (config.dog === false || config.pet === 'none') {
+    check('pet switched off: no pet drawn', !dog);
   } else {
-    check('dog is drawn', !!dog);
+    check('pet is drawn', !!dog);
     if (dog) {
       const [x, y] = centre(dog);
       const hit = sr.elementFromPoint(x, y);
-      check('tap on the dog does not reach it', !inStage(hit) && !(hit && hit.closest && hit.closest('.dog')), hit ? hit.className || hit.tagName : 'null');
+      check('tap on the pet does not reach it', !inStage(hit) && !(hit && hit.closest && hit.closest('.dog')), hit ? hit.className || hit.tagName : 'null');
     }
   }
 
@@ -223,11 +258,14 @@
   // 6. Bad configs throw, a missing entity does not.
   const probe = document.createElement('pixel-weather-card');
   let threw = false;
-  try { probe.setConfig({ type: 'custom:pixel-weather-card' }); } catch (e) { threw = true; }
-  check('setConfig without entity throws', threw);
+  try { probe.setConfig({ entity: 'nope' }); } catch (e) { threw = true; }
+  check('setConfig with an entity that is not an entity id throws', threw);
   threw = false;
-  try { probe.setConfig({ entity: 'sensor.outdoor_temperature' }); } catch (e) { threw = true; }
-  check('setConfig with a non-weather entity throws', threw);
+  try { probe.setConfig({ source: 'crystal-ball' }); } catch (e) { threw = true; }
+  check('setConfig with an unknown source throws', threw);
+  threw = false;
+  try { probe.setConfig({ entity: 'weather.home', condition_map: ['rainy'] }); } catch (e) { threw = true; }
+  check('setConfig with condition_map not a map throws', threw);
   threw = false;
   try { probe.setConfig({ entity: 'weather.home', cards: 'nope' }); } catch (e) { threw = true; }
   check('setConfig with cards not a list throws', threw);
@@ -246,6 +284,59 @@
   } catch (e) { err = e; }
   if (err) check('missing entity renders without error', false, String(err));
 
+  // 6b. Sources, pets and themes, on cards kept off screen.
+  const offscreen = async (conf, theHass) => {
+    const el = document.createElement('pixel-weather-card');
+    el.setConfig({ pet_state: 'sit', ...conf });
+    el.hass = theHass || hass;
+    el.style.cssText = 'position:absolute;left:-3000px;width:640px';
+    document.body.appendChild(el);
+    await wait(50);
+    return el;
+  };
+  const sceneOf = (el) => el.shadowRoot.querySelector('.wxin').className;
+  const groundOf = (el) => getComputedStyle(el.shadowRoot.querySelector('.root')).backgroundColor;
+  try {
+    if (cond !== 'missing') {
+      const found = await offscreen({});
+      check('no entity given: the weather entity is found', found._entityId() === 'weather.home', String(found._entityId()));
+      found.remove();
+    }
+    const mapped = await offscreen({ entity: 'sensor.sky', condition_map: { Rain: 'rainy' } });
+    check('a sensor with condition_map draws rain', sceneOf(mapped).indexOf('wx-rain') >= 0, sceneOf(mapped));
+    mapped.remove();
+    const cat = await offscreen({ entity: 'weather.home', pet: 'cat', pet_size: 'large', pet_colors: { coat: '#123456' } });
+    const catBox = cat.shadowRoot.querySelector('.dog');
+    check('the cat is drawn, large, in its custom coat', !!catBox && parseFloat(catBox.style.height) === 54 && catBox.innerHTML.indexOf('#123456') >= 0, catBox ? catBox.style.height : 'no pet');
+    cat.remove();
+    const legacy = await offscreen({ entity: 'weather.home', dog: false });
+    check('dog: false still means no pet', !legacy.shadowRoot.querySelector('.dog'));
+    legacy.remove();
+    const dark = await offscreen({ entity: 'weather.home' });
+    check('on a dark Home Assistant the default is dark, ground #1b1814', dark.getAttribute('data-theme') === 'dark' && groundOf(dark) === 'rgb(27, 24, 20)', groundOf(dark));
+    dark.remove();
+    const defaultOnLight = await offscreen({ entity: 'weather.home' }, { ...hass, themes: { darkMode: false } });
+    check('on a light Home Assistant the default is light', defaultOnLight.getAttribute('data-theme') === 'light');
+    defaultOnLight.remove();
+    const forcedDark = await offscreen({ entity: 'weather.home', theme: 'dark' }, { ...hass, themes: { darkMode: false } });
+    check('theme: dark stays dark on a light Home Assistant', forcedDark.getAttribute('data-theme') === 'dark');
+    forcedDark.remove();
+    const light = await offscreen({ entity: 'weather.home', theme: 'light' });
+    check('theme: light draws a light ground and an outlined pet', light.getAttribute('data-theme') === 'light' && groundOf(light) === 'rgb(236, 228, 210)' && light.shadowRoot.querySelector('.dog').innerHTML.indexOf('#7d705c') >= 0, groundOf(light));
+    light.remove();
+    const follow = await offscreen({ entity: 'weather.home', theme: 'auto' }, { ...hass, themes: { darkMode: false } });
+    check('theme: auto follows a light Home Assistant', follow.getAttribute('data-theme') === 'light');
+    follow.hass = { ...hass, themes: { darkMode: true } };
+    check('theme: auto follows it back to dark', follow.getAttribute('data-theme') === 'dark');
+    follow.remove();
+    const navy = await offscreen({ entity: 'weather.home', background_color: '#102030', font: 'pixel' });
+    check('background_color sets the ground', groundOf(navy) === 'rgb(16, 32, 48)', groundOf(navy));
+    if (cond !== 'missing' && cond !== 'unavailable' && cond !== 'unknown') check('font: pixel draws the word in pixel letters', !!navy.shadowRoot.querySelector('.cond svg.px'));
+    navy.remove();
+  } catch (e) {
+    check('sources, pets and themes', false, String(e));
+  }
+
   // 7. Editor, stub config, sizes.
   const Card = customElements.get('pixel-weather-card');
   const stub = Card.getStubConfig(hass);
@@ -262,12 +353,16 @@
     ed.style.display = 'none';
     document.body.appendChild(ed);
     const form = ed.shadowRoot && ed.shadowRoot.querySelector('ha-form');
-    check('editor builds an ha-form with a schema', !!form && Array.isArray(form.schema) && form.schema.length === 7, form ? `${form.schema.length} fields` : 'no form');
+    check('editor builds an ha-form with a schema', !!form && Array.isArray(form.schema) && form.schema.length === 13, form ? `${form.schema.length} fields` : 'no form');
     check('editor form data carries the entity', !!form && form.data.entity === 'weather.home');
     let got = null;
     ed.addEventListener('config-changed', (e) => { got = e.detail.config; });
-    form.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { ...form.data, dog: false } } }));
-    check('editor change fires config-changed and keeps cards', !!got && got.dog === false && got.entity === 'weather.home' && Array.isArray(got.cards), JSON.stringify(got));
+    form.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { ...form.data, pet: 'cat' } } }));
+    check('editor change fires config-changed, keeps cards, writes no defaults', !!got && got.pet === 'cat' && got.entity === 'weather.home' && Array.isArray(got.cards) && Object.keys(got).length === 3, JSON.stringify(got));
+    ed.setConfig({ entity: 'weather.home', dog: false });
+    check('editor reads the old "dog: false" as no pet', form.data.pet === 'none');
+    form.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { ...form.data, pet: 'dog' } } }));
+    check('editor: choosing the dog again removes "dog: false"', !!got && got.dog === undefined && got.pet === undefined, JSON.stringify(got));
   } catch (e) {
     check('editor builds', false, String(e));
   }
