@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<!--
+  Standalone preview of pixel-weather-card, with a mock "hass". Not shipped.
+  Serve the repository over http (Chrome refuses module and some script
+  loads from file://):
+    python3 -m http.server 8765      (from the repository root)
+    open http://localhost:8765/dev/preview.html?cond=snowy
+
+  Query parameters (all optional):
+    cond=<condition>   weather state: clear-night, cloudy, exceptional, fog,
+                       hail, lightning, lightning-rainy, partlycloudy, pouring,
+                       rainy, snowy, snowy-rainy, sunny, windy, windy-variant,
+                       unavailable, unknown, missing (no entity at all).
+                       Default sunny.
+    night=1 | 0        sun.sun below or above the horizon (default 0)
+    nosun=1            no sun.sun entity (day and night from the clock and
+                       the mock latitude and longitude)
+    strength=subtle | normal | strong        weather_strength
+    perf=auto | high | low | static          performance (tier)
+    dog=0 | 1 | sit | walk | lie | sleep     off, on, or a forced state
+    size=WxH           draw the card in a box of that many CSS pixels, as in
+                       a sections view (layout "grid"); default: the card
+                       fills the window as in a panel view
+    view=panel | masonry                     panel (default) or a 420 px
+                       wide masonry column with height 240px
+    cards=1            two mock child cards on top of the scene
+    lang=en | fr       Home Assistant language (default en)
+    clock=0, word=0, temp=0                  switch off overlay parts
+    t=<seconds>        shift the weather animations by that many seconds
+    test=1             self-test: taps never reach the scene or the dog, a
+                       child card does, the editor builds, bad configs throw.
+                       PASS / FAIL lines in a panel, in the console and in
+                       the page title ("PWC TEST PASS" or "PWC TEST FAIL").
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Weather Card preview</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #111; font-family: sans-serif; }
+  /* No Home Assistant header here: a panel card gets the whole viewport. */
+  html { --header-height: 0px; }
+  .masonry { width: 420px; padding: 8px; box-sizing: border-box; }
+  .box { position: relative; }
+  #report { position: fixed; right: 4px; bottom: 4px; max-width: 70%; max-height: 80%; overflow: auto; margin: 0; padding: 6px 8px;
+    background: rgba(0,0,0,.85); color: #eee; font: 11px/1.35 monospace; z-index: 10; white-space: pre-wrap; }
+</style>
+<script src="../dist/pixel-weather-card.js"></script>
+</head>
+<body>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const test = q.get('test') === '1';
+  const cond = q.get('cond') || 'sunny';
+  const night = q.get('night') === '1';
+  const lang = q.get('lang') || 'en';
+
+  // ---- mock Home Assistant
+  const states = {};
+  const set = (id, state, attributes) => { states[id] = { entity_id: id, state: String(state), attributes: attributes || {} }; };
+  if (cond !== 'missing') set('weather.home', cond, { temperature: 3.4, temperature_unit: '°C', friendly_name: 'Home' });
+  if (q.get('nosun') !== '1') set('sun.sun', night ? 'below_horizon' : 'above_horizon');
+  set('sensor.outdoor_temperature', '-2.5', { unit_of_measurement: '°C', device_class: 'temperature' });
+  const hass = {
+    states,
+    language: lang,
+    locale: { language: lang, time_format: '24', number_format: 'language' },
+    config: { time_zone: 'UTC', latitude: 46, longitude: 6.5, unit_system: { temperature: '°C' } },
+    themes: { darkMode: true },
+    // Returns nothing, as when a translation is missing: the card's own
+    // table is used.
+    localize: () => '',
+    callService: (...a) => console.log('callService', a),
+  };
+
+  // ---- mock card helpers: child cards are a small tappable box
+  window.__taps = 0;
+  class MockCard extends HTMLElement {
+    setConfig(c) { this._c = c; }
+    set hass(h) { this._h = h; }
+    connectedCallback() {
+      // Inline styles: the page's stylesheet does not reach into the card's shadow root.
+      this.style.cssText = 'display:block;background:rgba(27,24,20,.82);color:#f4ead6;border:1px solid #3d352c;border-radius:12px;padding:12px;font-size:15px';
+      this.innerHTML = `<div>${(this._c && this._c.title) || 'Child card'}</div><button style="font:inherit;padding:10px 16px;margin-top:6px;border-radius:6px;border:1px solid #cdb48a;background:transparent;color:inherit">Tap me</button>`;
+      this.querySelector('button').addEventListener('click', () => { window.__taps += 1; });
+    }
+  }
+  customElements.define('mock-card', MockCard);
+  window.loadCardHelpers = async () => ({
+    createCardElement: (conf) => { const el = document.createElement('mock-card'); el.setConfig(conf); return el; },
+  });
+
+  // ---- the card
+  const dogP = q.get('dog');
+  const config = {
+    type: 'custom:pixel-weather-card',
+    entity: 'weather.home',
+    ...(q.get('strength') ? { weather_strength: q.get('strength') } : {}),
+    ...(q.get('perf') ? { performance: q.get('perf') } : {}),
+    ...(dogP === '0' ? { dog: false } : {}),
+    ...(dogP && dogP.length > 1 ? { dog_state: dogP } : {}),
+    ...(test && !dogP ? { dog_state: 'sit' } : {}),
+    ...(q.get('clock') === '0' ? { show_clock: false } : {}),
+    ...(q.get('word') === '0' ? { show_condition: false } : {}),
+    ...(q.get('temp') === '0' ? { show_temperature: false } : {}),
+    ...(q.get('t') ? { time_offset: Number(q.get('t')) } : {}),
+    ...(q.get('cards') === '1' || test ? { cards: [{ type: 'mock', title: 'Living room' }, { type: 'mock', title: 'Lights' }] } : {}),
+  };
+  const card = document.createElement('pixel-weather-card');
+  card.setConfig(config);
+  card.hass = hass;
+  const size = (q.get('size') || '').match(/^(\d+)x(\d+)$/);
+  if (size) {
+    const box = document.createElement('div');
+    box.className = 'box';
+    box.style.width = `${size[1]}px`;
+    box.style.height = `${size[2]}px`;
+    card.layout = 'grid';
+    box.appendChild(card);
+    document.body.appendChild(box);
+  } else if (q.get('view') === 'masonry') {
+    const col = document.createElement('div');
+    col.className = 'masonry';
+    card.layout = 'masonry';
+    col.appendChild(card);
+    document.body.appendChild(col);
+  } else {
+    card.isPanel = true;
+    document.body.appendChild(card);
+  }
+  window.card = card;
+  document.body.setAttribute('data-viewport', `${innerWidth}x${innerHeight}`);
+
+  if (!test) return;
+
+  // ---------------------------------------------------------- self-test
+  const lines = [];
+  let fails = 0;
+  const check = (name, ok, extra) => {
+    if (!ok) fails += 1;
+    lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${extra ? `  (${extra})` : ''}`);
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(400);
+  const sr = card.shadowRoot;
+  const stage = sr.querySelector('.stage');
+  const inStage = (el) => !!el && stage.contains(el);
+  const centre = (el) => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+  lines.push(`viewport ${innerWidth}x${innerHeight}, card ${card.clientWidth}x${card.clientHeight}, tier ${card.getAttribute('data-tier')}, scene elements ${card._wxCount}`);
+
+  check('card has a size', card.clientWidth > 50 && card.clientHeight > 50, `${card.clientWidth}x${card.clientHeight}`);
+
+  // 1. A grid of points over the whole card: none may land in the scene or the dog.
+  const cb = card.getBoundingClientRect();
+  let hitStage = 0;
+  let total = 0;
+  for (let i = 1; i < 10; i++) {
+    for (let j = 1; j < 10; j++) {
+      const x = cb.left + (cb.width * i) / 10;
+      const y = cb.top + (cb.height * j) / 10;
+      if (y >= innerHeight || x >= innerWidth) continue;
+      total += 1;
+      if (inStage(sr.elementFromPoint(x, y))) hitStage += 1;
+    }
+  }
+  check('81-point grid: no tap reaches the scene layer', hitStage === 0 && total > 0, `${hitStage} of ${total} points hit the scene`);
+
+  // 2. Right over a moving scene element.
+  const shape = Array.from(sr.querySelectorAll('.wxa, .wxs0')).find((el) => {
+    const b = el.getBoundingClientRect();
+    const x = clampV(b.left + b.width / 2, cb.left + 2, cb.right - 2);
+    const y = clampV(b.top + b.height / 2, cb.top + 2, cb.bottom - 2);
+    return b.width > 0 && x > cb.left && y > cb.top;
+  });
+  function clampV(v, a, b) { return Math.min(Math.max(v, a), b); }
+  if (shape) {
+    const b = shape.getBoundingClientRect();
+    const x = clampV(b.left + b.width / 2, cb.left + 2, cb.right - 2);
+    const y = clampV(b.top + b.height / 2, cb.top + 2, cb.bottom - 2);
+    const hit = sr.elementFromPoint(x, y);
+    check('tap over a weather shape does not reach it', !inStage(hit), hit ? hit.className || hit.tagName : 'null');
+  } else {
+    check('tap over a weather shape does not reach it', cond === 'unavailable' || cond === 'unknown' || cond === 'missing', 'no shape drawn');
+  }
+
+  // 3. The dog.
+  const dog = sr.querySelector('.dog');
+  if (config.dog === false) {
+    check('dog switched off: no dog drawn', !dog);
+  } else {
+    check('dog is drawn', !!dog);
+    if (dog) {
+      const [x, y] = centre(dog);
+      const hit = sr.elementFromPoint(x, y);
+      check('tap on the dog does not reach it', !inStage(hit) && !(hit && hit.closest && hit.closest('.dog')), hit ? hit.className || hit.tagName : 'null');
+    }
+  }
+
+  // 4. The overlay.
+  const clock = sr.querySelector('.clock');
+  if (clock) {
+    const [x, y] = centre(clock);
+    const hit = sr.elementFromPoint(x, y);
+    check('tap on the clock overlay passes through it', !(hit && hit.closest && hit.closest('.ov')), hit ? hit.className || hit.tagName : 'null');
+  }
+
+  // 5. Child cards take taps.
+  await wait(100);
+  const kids = sr.querySelectorAll('.child mock-card');
+  check('two child cards are built', kids.length === 2, String(kids.length));
+  if (kids.length) {
+    const btn = kids[0].querySelector('button');
+    const [x, y] = centre(btn);
+    const hit = sr.elementFromPoint(x, y);
+    check('tap on a child card button reaches the button', hit === btn, hit ? hit.tagName : 'null');
+    if (hit) hit.click();
+    check('the child card counted the tap', window.__taps === 1, String(window.__taps));
+    check('child cards received hass', kids[0]._h === hass);
+  }
+
+  // 6. Bad configs throw, a missing entity does not.
+  const probe = document.createElement('pixel-weather-card');
+  let threw = false;
+  try { probe.setConfig({ type: 'custom:pixel-weather-card' }); } catch (e) { threw = true; }
+  check('setConfig without entity throws', threw);
+  threw = false;
+  try { probe.setConfig({ entity: 'sensor.outdoor_temperature' }); } catch (e) { threw = true; }
+  check('setConfig with a non-weather entity throws', threw);
+  threw = false;
+  try { probe.setConfig({ entity: 'weather.home', cards: 'nope' }); } catch (e) { threw = true; }
+  check('setConfig with cards not a list throws', threw);
+  let err = null;
+  try {
+    const ghost = document.createElement('pixel-weather-card');
+    ghost.setConfig({ entity: 'weather.does_not_exist' });
+    ghost.hass = hass;
+    ghost.style.position = 'absolute';
+    ghost.style.left = '-2000px';
+    ghost.style.width = '300px';
+    document.body.appendChild(ghost);
+    await wait(50);
+    check('missing entity renders without error', !!ghost.shadowRoot.querySelector('.wxin'), ghost.shadowRoot.querySelector('.cond') ? ghost.shadowRoot.querySelector('.cond').textContent : '');
+    ghost.remove();
+  } catch (e) { err = e; }
+  if (err) check('missing entity renders without error', false, String(err));
+
+  // 7. Editor, stub config, sizes.
+  const Card = customElements.get('pixel-weather-card');
+  const stub = Card.getStubConfig(hass);
+  check('getStubConfig picks the first weather entity', stub.entity === 'weather.home', JSON.stringify(stub));
+  const go = card.getGridOptions();
+  check('getGridOptions returns columns and rows', !!go && go.columns === 12 && go.rows !== undefined, JSON.stringify(go));
+  check('getCardSize is a number', typeof card.getCardSize() === 'number', String(card.getCardSize()));
+  const entry = (window.customCards || []).find((c) => c.type === 'pixel-weather-card');
+  check('window.customCards entry with preview', !!entry && entry.preview === true && entry.name === 'Pixel Weather Card');
+  try {
+    const ed = await Card.getConfigElement();
+    ed.setConfig({ entity: 'weather.home', cards: [{ type: 'mock' }] });
+    ed.hass = hass;
+    ed.style.display = 'none';
+    document.body.appendChild(ed);
+    const form = ed.shadowRoot && ed.shadowRoot.querySelector('ha-form');
+    check('editor builds an ha-form with a schema', !!form && Array.isArray(form.schema) && form.schema.length === 7, form ? `${form.schema.length} fields` : 'no form');
+    check('editor form data carries the entity', !!form && form.data.entity === 'weather.home');
+    let got = null;
+    ed.addEventListener('config-changed', (e) => { got = e.detail.config; });
+    form.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { ...form.data, dog: false } } }));
+    check('editor change fires config-changed and keeps cards', !!got && got.dog === false && got.entity === 'weather.home' && Array.isArray(got.cards), JSON.stringify(got));
+  } catch (e) {
+    check('editor builds', false, String(e));
+  }
+
+  // 8. Tier override.
+  const want = { high: 'full', low: 'reduced', static: 'static' }[q.get('perf')];
+  if (want) check(`performance=${q.get('perf')} gives tier ${want}`, card.getAttribute('data-tier') === want, card.getAttribute('data-tier'));
+
+  lines.push(fails ? `RESULT FAIL (${fails})` : 'RESULT PASS');
+  const pre = document.createElement('pre');
+  pre.id = 'report';
+  pre.textContent = lines.join('\n');
+  document.body.appendChild(pre);
+  console.log(lines.join('\n'));
+  document.title = fails ? 'PWC TEST FAIL' : 'PWC TEST PASS';
+  document.body.setAttribute('data-test', fails ? 'fail' : 'pass');
+})();
+</script>
+</body>
+</html>
