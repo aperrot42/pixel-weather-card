@@ -45,8 +45,14 @@ optional pixel dog."
 - `docs/*.png`: README screenshots, 640 x 360, each well under 300 KB.
 - `.github/workflows/validate.yml`: `node --check` and the HACS check.
 - `hacs.json`: HACS metadata (`filename` must equal the file in `dist/`).
-- `README.md`: user documentation (English). Keep the options table, the
-  tiers table and the known limits in step with the code.
+- `README.md`: the short front page (English): install, the one-line
+  configuration, the five options most people change, links. Keep it short;
+  the owner found the long version too complex.
+- `docs/OPTIONS.md` (every option, examples, CSS variables, manual
+  install), `docs/SOURCES.md` (weather sources), `docs/COMPATIBILITY.md`
+  (tiers, known limits), `docs/DEVELOP.md`. Keep them in step with the code.
+- The visual editor shows entity, pet, pet colours and theme; everything
+  else sits in a folded "More options" group.
 - `LICENSE`: MIT, copyright "uningenieur".
 
 ## Hard rules

@@ -81,6 +81,7 @@ const STRINGS = {
     missing: 'Weather entity not found',
     nosource: 'No weather source: set "entity", or "source: open-meteo"',
     nocards: 'Child cards need Home Assistant (card helpers not available).',
+    more: 'More options',
     yamlOnly: 'Child cards (cards:), custom pet colours (pet_colors:) and condition_map: are set in the YAML editor.',
     label: {
       source: 'Weather source', entity: 'Weather entity (empty: found automatically)',
@@ -119,6 +120,7 @@ const STRINGS = {
     missing: 'Entité météo introuvable',
     nosource: 'Pas de source météo : indiquez « entity », ou « source: open-meteo »',
     nocards: 'Les cartes incluses ont besoin de Home Assistant (outils de carte absents).',
+    more: 'Plus d\u2019options',
     yamlOnly: 'Les cartes incluses (cards:), les couleurs sur mesure de l\u2019animal (pet_colors:) et condition_map: se règlent dans l\u2019éditeur YAML.',
     label: {
       source: 'Source météo', entity: 'Entité météo (vide : trouvée automatiquement)',
@@ -1772,23 +1774,29 @@ const dropdown = (name, values, labels, extra) => ({
 const toggle = (name) => ({ name, selector: { boolean: {} } });
 const sideBySide = (fields) => ({ type: 'grid', name: '', schema: fields });
 
+const moreOptions = (S, fields) => ({ type: 'expandable', name: '', title: S.more, flatten: true, schema: fields });
+
+// The few choices most people make come first; the rest waits folded away.
 const editorSchema = (S, config) => {
   const pet = petKind(config);
   const themeLabels = { ...S.opt, auto: S.opt.follow };
   return [
-    dropdown('source', ['entity', 'open-meteo'], S.opt),
     ...(config.source === 'open-meteo' ? [] : [{ name: 'entity', selector: { entity: { domain: 'weather' } } }]),
-    { name: 'temperature_entity', selector: { entity: { domain: 'sensor', device_class: 'temperature' } } },
-    { name: 'sun_entity', selector: { entity: { domain: 'sun' } } },
-    { name: 'height', selector: { text: {} } },
-    sideBySide([dropdown('pet', ['dog', 'cat', 'none'], S.opt), dropdown('pet_size', ['small', 'normal', 'large'], S.opt)]),
+    dropdown('pet', ['dog', 'cat', 'none'], S.opt),
     ...(pet === 'none' ? [] : [dropdown('pet_color', Object.keys(PETS[pet].palettes), S.color[pet])]),
-    sideBySide([toggle('show_clock'), toggle('show_condition'), toggle('show_temperature')]),
-    sideBySide([dropdown('theme', ['dark', 'light', 'auto'], themeLabels), dropdown('text_size', ['small', 'normal', 'large'], S.opt)]),
-    { name: 'background_color', selector: { text: {} } },
-    dropdown('font', ['default', 'pixel', 'monospace', 'serif'], S.opt, { custom_value: true }),
-    dropdown('weather_strength', ['subtle', 'normal', 'strong'], S.opt),
-    dropdown('performance', ['auto', 'high', 'low', 'static'], S.opt),
+    dropdown('theme', ['auto', 'dark', 'light'], themeLabels),
+    moreOptions(S, [
+      dropdown('source', ['entity', 'open-meteo'], S.opt),
+      { name: 'temperature_entity', selector: { entity: { domain: 'sensor', device_class: 'temperature' } } },
+      { name: 'sun_entity', selector: { entity: { domain: 'sun' } } },
+      sideBySide([toggle('show_clock'), toggle('show_condition'), toggle('show_temperature')]),
+      sideBySide([dropdown('pet_size', ['small', 'normal', 'large'], S.opt), dropdown('text_size', ['small', 'normal', 'large'], S.opt)]),
+      { name: 'height', selector: { text: {} } },
+      { name: 'background_color', selector: { text: {} } },
+      dropdown('font', ['default', 'pixel', 'monospace', 'serif'], S.opt, { custom_value: true }),
+      dropdown('weather_strength', ['subtle', 'normal', 'strong'], S.opt),
+      dropdown('performance', ['auto', 'high', 'low', 'static'], S.opt),
+    ]),
   ];
 };
 

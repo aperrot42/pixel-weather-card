@@ -353,7 +353,7 @@
     ed.style.display = 'none';
     document.body.appendChild(ed);
     const form = ed.shadowRoot && ed.shadowRoot.querySelector('ha-form');
-    check('editor builds an ha-form with a schema', !!form && Array.isArray(form.schema) && form.schema.length === 13, form ? `${form.schema.length} fields` : 'no form');
+    check('editor shows four choices and folds the rest away', !!form && Array.isArray(form.schema) && form.schema.length === 5 && form.schema[4].type === 'expandable' && form.schema[4].schema.length === 10, form ? `${form.schema.length} fields` : 'no form');
     check('editor form data carries the entity', !!form && form.data.entity === 'weather.home');
     let got = null;
     ed.addEventListener('config-changed', (e) => { got = e.detail.config; });
