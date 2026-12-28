@@ -319,6 +319,60 @@
     try { document.createElement('pixel-toggle-card').setConfig({}); } catch (e) { refused = true; }
     check('pixel toggle card refuses a config without entity', refused);
     check('the toggle is listed for the card and feature pickers', window.customCards.some((c) => c.type === 'pixel-toggle-card') && window.customCardFeatures.some((f) => f.type === 'pixel-toggle-feature' && f.isSupported(toggleHass, { entity_id: 'light.lamp' }) && !f.isSupported(toggleHass, { entity_id: 'sensor.x' })));
+    const more = { ...toggleHass.states,
+      'climate.room': { entity_id: 'climate.room', state: 'heat', attributes: { hvac_modes: ['off', 'heat'], temperature: 20, current_temperature: 19.5, target_temp_step: 0.5, min_temp: 7, max_temp: 30 } },
+      'sensor.temp': { entity_id: 'sensor.temp', state: '15.6', attributes: { unit_of_measurement: '\u00b0C' } },
+      'number.level': { entity_id: 'number.level', state: '50', attributes: { min: 0, max: 100, step: 1 } },
+      'scene.movie': { entity_id: 'scene.movie', state: 'x', attributes: {} },
+      'alarm_control_panel.home': { entity_id: 'alarm_control_panel.home', state: 'disarmed', attributes: { code_format: 'number' } } };
+    toggleHass.states = more;
+    toggleHass.callWS = () => Promise.resolve({ 'sensor.temp': [{ s: '10', lu: Date.now() / 1000 - 3600 }, { s: '20', lu: Date.now() / 1000 - 60 }] });
+    const last = () => calls[calls.length - 1];
+    const thermo = make('pixel-thermostat-card', { entity: 'climate.room' });
+    thermo.shadowRoot.querySelector('[data-step="1"]').click();
+    check('thermostat plus raises the target by one step', last()[1] === 'set_temperature' && last()[2].temperature === 20.5, JSON.stringify(last()));
+    thermo.shadowRoot.querySelector('[data-option="off"]').click();
+    check('thermostat mode key sets the mode', last()[1] === 'set_hvac_mode' && last()[2].hvac_mode === 'off' && thermo.shadowRoot.querySelector('[data-option="heat"]').classList.contains('on'));
+    const value = make('pixel-value-card', { entity: 'sensor.temp' });
+    check('value is drawn in pixel numerals', !!value.shadowRoot.querySelector('.value svg.px'));
+    const gauge = make('pixel-gauge-row', { entity: 'number.level' });
+    check('gauge lights half its segments at 50 of 100', gauge.shadowRoot.querySelectorAll('.seg.on').length === 5);
+    const slider = make('pixel-slider-feature', { type: 'custom:pixel-slider-feature' }, { entity_id: 'number.level' });
+    slider._set(0.75);
+    check('slider sets the number', last()[0] === 'number' && last()[1] === 'set_value' && last()[2].value === 75, JSON.stringify(last()));
+    const scene = make('pixel-button-card', { entity: 'scene.movie', label: 'Go' });
+    scene.shadowRoot.querySelector('.key').click();
+    check('button turns the scene on', last()[0] === 'scene' && last()[1] === 'turn_on' && scene.shadowRoot.querySelector('.face').textContent === 'Go');
+    const alarm = make('pixel-alarm-card', { entity: 'alarm_control_panel.home' });
+    ['1', '2'].forEach((d) => alarm.shadowRoot.querySelector(`[data-digit="${d}"]`).click());
+    alarm.shadowRoot.querySelector('[data-service="alarm_arm_away"]').click();
+    check('alarm sends the typed code and clears it', last()[1] === 'alarm_arm_away' && last()[2].code === '12' && alarm.shadowRoot.querySelectorAll('.dot').length === 0, JSON.stringify(last()));
+    const graph = make('pixel-graph-card', { entity: 'sensor.temp' });
+    await new Promise((r) => setTimeout(r, 50));
+    check('graph draws one column per slice of time', graph.shadowRoot.querySelectorAll('.col').length === 48 && graph.shadowRoot.querySelectorAll('.col:not(.empty)').length >= 1);
+    toggleHass.callWS = (msg) => { calls.push(['ws', msg]); return Promise.resolve({ 'climate.room': [{ s: 'heat', a: { current_temperature: 18, hvac_action: 'heating' }, lu: Date.now() / 1000 - 3600 }, { s: 'heat', a: { current_temperature: 20, hvac_action: 'idle' }, lu: Date.now() / 1000 - 600 }] }); };
+    const cycleGraph = make('pixel-graph-card', { entity: 'climate.room', style: 'line' });
+    await new Promise((r) => setTimeout(r, 50));
+    const drawn = cycleGraph.shadowRoot.querySelectorAll('.col');
+    check('a thermostat graph fills only the columns where it was heating', last()[1].no_attributes === false && cycleGraph.shadowRoot.querySelector('.plot').classList.contains('cycled') && drawn.length === 48 && cycleGraph.shadowRoot.querySelectorAll('.col.running').length > 0 && !drawn[47].classList.contains('running') && cycleGraph.shadowRoot.querySelectorAll('.join').length > 0);
+    const tinted = make('pixel-graph-card', { entity: 'climate.room', color: '#112233', cycle_color: '#445566' });
+    check('graph colours can be set on the card', tinted.style.getPropertyValue('--pixel-lit') === '#112233' && tinted.style.getPropertyValue('--pixel-cycle-color') === '#445566');
+    tinted.remove();
+    let opened = null;
+    cycleGraph.addEventListener('hass-more-info', (e) => { opened = e.detail.entityId; });
+    const plotBox = cycleGraph.shadowRoot.querySelector('.plot');
+    const box = plotBox.getBoundingClientRect();
+    plotBox.dispatchEvent(new PointerEvent('pointermove', { clientX: box.right - 1, clientY: box.top + 5, bubbles: true }));
+    check('pointing at the graph shows that column\'s value and time', /^20 . \d/.test(cycleGraph.shadowRoot.querySelector('.range').textContent) && cycleGraph.shadowRoot.querySelectorAll('.col.pointed').length === 1, cycleGraph.shadowRoot.querySelector('.range').textContent);
+    plotBox.click();
+    check('a tap on the graph opens the entity\'s details', opened === 'climate.room');
+    opened = null;
+    thermo.addEventListener('hass-more-info', (e) => { opened = e.detail.entityId; });
+    thermo.shadowRoot.querySelector('[data-step="1"]').click();
+    check('a tap on a key does not open the details', opened === null);
+    cycleGraph.remove();
+    check('nine controls are offered as cards, six as tile features', window.customCards.filter((c) => /^pixel-.*-card$/.test(c.type) && c.type !== 'pixel-weather-card').length === 9 && window.customCardFeatures.length === 6);
+    [thermo, value, gauge, slider, scene, alarm, graph].forEach((el) => el.remove());
     [asCard, asRow, asFeature, missing].forEach((el) => el.remove());
   } catch (e) {
     check('pixel toggle', false, String(e));

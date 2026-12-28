@@ -15,13 +15,13 @@ entities card, and as a feature of the tile card.
 - The unit is a pixel control, not a pixel card. One control is one drawing
   and one behaviour, offered in three wrappers:
   `pixel-<name>-card`, `pixel-<name>-row`, `pixel-<name>-feature`.
-- The first control is the toggle. Planned next: button, value, slider,
-  choice (a row of mode buttons), alarm keypad, graph.
+- Controls: toggle, button, value, gauge, slider, choice (a row of mode
+  keys), and three cards assembled from them: thermostat, alarm keypad,
+  graph. All share one base class and one stylesheet.
 - Built-in cards are not rewritten. Where a built-in card has a shape no
   theme can change (the thermostat's round dial), a thin pixel card is
-  offered instead, assembled from the controls: thermostat first. The
-  coverage table in `docs/CONTROLS.md` says what is pixel, what is only
-  themed and what is not planned.
+  offered instead, assembled from the controls. The coverage table in
+  `docs/CONTROLS.md` says what is pixel and what is only themed.
 - Controls live in the same file as the weather card (one install), in
   their own section, and share nothing with the weather scene.
 - A control takes its colours from Home Assistant's theme variables, so it

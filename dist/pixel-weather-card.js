@@ -34,7 +34,7 @@
 (() => {
 'use strict';
 
-const PWC_VERSION = '0.4.0';
+const PWC_VERSION = '0.5.0';
 const PWC_TAG = 'pixel-weather-card';
 const PWC_EDITOR_TAG = 'pixel-weather-card-editor';
 
@@ -171,6 +171,8 @@ const GLYPH = {
   7: ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
   8: ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
   9: ['01110', '10001', '10001', '01111', '00001', '00010', '01100'],
+  '+': ['000', '000', '010', '111', '010', '000', '000'],
+  '%': ['11001', '11010', '00010', '00100', '01000', '01011', '10011'],
   '-': ['000', '000', '000', '111', '000', '000', '000'],
   ':': ['0', '0', '1', '0', '1', '0', '0'],
   ',': ['0', '0', '0', '0', '0', '1', '1'],
@@ -2034,57 +2036,146 @@ class PixelWeatherCardEditor extends HTMLElement {
 }
 
 // ---------------------------------------------------------- pixel controls
-// Small pixel-art controls that plug into Home Assistant's own cards: each
-// one comes as a card, a row of the entities card and a feature of the tile
-// card (docs/adr/0011).
+// Small pixel-art controls that plug into Home Assistant's own cards. Most
+// come as a card, a row of the entities card and a feature of the tile
+// card; the larger ones (thermostat, alarm, graph) are cards only
+// (docs/adr/0011).
 const NOTCHED_CORNERS = 'polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px)';
 
-const TOGGLE_STYLE = `
-  :host { display: block; }
+const CONTROL_STYLE = `
+  :host { display: block; --pixel-ink: var(--primary-text-color, #f4ead6); --pixel-well: var(--secondary-background-color, #26221c); --pixel-lit: var(--primary-color, #cdb48a); }
   ha-card { padding: 8px 16px; }
-  .line { display: flex; align-items: center; min-height: 40px; }
+  .line { display: flex; align-items: center; min-height: 40px; cursor: pointer; }
   .icon { flex: 0 0 40px; display: flex; justify-content: center; color: var(--state-icon-color, currentColor); }
+  .icon.on { color: var(--state-icon-active-color, var(--pixel-lit)); }
   .name { flex: 1 1 auto; min-width: 0; margin: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .line.bare .name { margin-left: 0; }
-  .switch {
-    position: relative; flex: 0 0 auto; display: block; width: 44px; height: 22px; margin: 0; padding: 0; border: 0;
-    background: var(--primary-text-color, #f4ead6); cursor: pointer;
-    -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS};
-  }
-  .switch.wide { width: 100%; height: var(--feature-height, 42px); }
-  .well {
-    position: absolute; top: 2px; left: 2px; right: 2px; bottom: 2px;
-    background: var(--secondary-background-color, #26221c);
-    -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS};
-  }
-  .knob {
-    position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 4px);
-    background: var(--disabled-text-color, #8a7d69);
-    -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS};
-    transition: left 0.15s steps(3);
-  }
-  .switch[aria-checked="true"] .knob { left: calc(50% + 2px); background: var(--switch-checked-color, var(--primary-color, #cdb48a)); }
-  .switch.wide[aria-checked="true"] .knob { background: var(--feature-color, var(--switch-checked-color, var(--primary-color, #cdb48a))); }
-  .icon.on { color: var(--state-icon-active-color, var(--primary-color, #cdb48a)); }
-  .switch:disabled { cursor: default; opacity: 0.4; }
-  .switch:focus-visible { outline: 2px solid var(--primary-color, #cdb48a); outline-offset: 2px; }
+  .bare .name { margin-left: 0; }
+  .wide { display: flex; align-items: center; height: var(--feature-height, 42px); }
+  .wide > * { flex: 1 1 auto; }
+  .body { padding: 4px 0 8px; }
+  .px { display: inline-block; vertical-align: middle; }
+  button { font: inherit; color: inherit; margin: 0; }
+  button:focus-visible, .bar:focus-visible { outline: 2px solid var(--pixel-lit); outline-offset: 2px; }
+
+  .switch { position: relative; flex: 0 0 auto; display: block; width: 44px; height: 22px; padding: 0; border: 0; background: var(--pixel-ink); cursor: pointer; -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS}; }
+  .wide .switch { width: 100%; height: 100%; }
+  .well { position: absolute; top: 2px; left: 2px; right: 2px; bottom: 2px; background: var(--pixel-well); -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS}; }
+  .knob { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 4px); background: var(--disabled-text-color, #8a7d69); -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS}; transition: left 0.15s steps(3); }
+  .switch[aria-checked="true"] .knob { left: calc(50% + 2px); background: var(--switch-checked-color, var(--pixel-lit)); }
+  .wide .switch[aria-checked="true"] .knob { background: var(--feature-color, var(--switch-checked-color, var(--pixel-lit))); }
+  .switch:disabled, .key:disabled { cursor: default; opacity: 0.4; }
+
+  .key { flex: 0 0 auto; padding: 2px; border: 0; background: var(--pixel-ink); cursor: pointer; -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS}; }
+  .face { display: flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 10px; box-sizing: border-box; background: var(--pixel-well); box-shadow: inset -2px -2px 0 rgba(0, 0, 0, 0.3), inset 2px 2px 0 rgba(255, 255, 255, 0.12); white-space: nowrap; -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS}; }
+  .key:active:not(:disabled) .face { box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.3), inset -2px -2px 0 rgba(255, 255, 255, 0.12); }
+  .key.on .face { background: var(--pixel-lit); color: var(--text-primary-color, #1b1814); }
+  .wide .key { height: 100%; }
+  .wide .face { height: 100%; }
+
+  .value { flex: 0 0 auto; display: inline-flex; align-items: flex-end; white-space: nowrap; }
+  .value .unit { margin-left: 4px; color: var(--secondary-text-color, #b9ab93); }
+  .wide .value { justify-content: center; }
+
+  .choices { display: flex; flex-wrap: wrap; margin: -2px; }
+  .choices .key { flex: 1 1 auto; margin: 2px; }
+  .wide .choices { flex-wrap: nowrap; height: 100%; margin: 0; }
+  .wide .choices .key { margin: 0 2px; }
+
+  .bar { flex: 0 0 auto; display: flex; width: 96px; height: 18px; padding: 2px; box-sizing: border-box; background: var(--pixel-ink); -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS}; }
+  .wide .bar { width: 100%; height: 100%; }
+  .seg { flex: 1 1 0; margin-right: 2px; background: var(--pixel-well); }
+  .seg:last-child { margin-right: 0; }
+  .seg.on { background: var(--feature-color, var(--pixel-lit)); }
+  .bar[role="slider"] { cursor: pointer; touch-action: none; }
+  .gauge { flex: 0 0 auto; display: flex; align-items: center; }
+  .gauge .value { margin-left: 8px; }
+  .wide .gauge, .body .gauge { flex: 1 1 auto; height: 100%; }
+  .wide .gauge .bar, .body .gauge .bar { flex: 1 1 auto; width: auto; }
+  .body .gauge .bar { height: 22px; }
+
+  .thermo { display: flex; flex-direction: column; align-items: center; }
+  .thermo .now { margin: 4px 0; }
+  .thermo .action { min-height: 1.2em; color: var(--secondary-text-color, #b9ab93); }
+  .thermo .target { display: flex; align-items: center; margin: 8px 0 12px; }
+  .thermo .set { min-width: 96px; display: flex; justify-content: center; }
+  .thermo .choices { align-self: stretch; }
+
+  .alarm { display: flex; flex-direction: column; align-items: center; }
+  .alarm .state { margin-bottom: 8px; color: var(--secondary-text-color, #b9ab93); }
+  .alarm .code { display: flex; align-items: center; justify-content: center; min-height: 18px; margin-bottom: 8px; }
+  .alarm .dot { width: 8px; height: 8px; margin: 0 3px; background: var(--pixel-ink); }
+  .alarm .pad { display: flex; flex-wrap: wrap; width: 156px; margin-bottom: 8px; }
+  .alarm .pad .key { flex: 0 0 48px; margin: 2px; }
+  .alarm .pad .face { min-height: 36px; }
+  .alarm .choices { align-self: stretch; }
+
+  .graph .top { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 6px; }
+  .graph .range { color: var(--secondary-text-color, #b9ab93); font-size: 12px; }
+  .plot { display: flex; align-items: flex-end; height: 72px; border-bottom: 2px solid var(--pixel-ink); }
+  .col { position: relative; flex: 1 1 0; box-sizing: border-box; border-top: 3px solid var(--pixel-lit); }
+  .col.empty { border-top-color: transparent; }
+  .plot { cursor: pointer; touch-action: pan-y; }
+  .col.pointed { border-top-color: var(--pixel-ink); }
+  .col.pointed .join { background: var(--pixel-ink); }
+  .plot.stripes .col:not(.empty) { background-image: repeating-linear-gradient(0deg, var(--pixel-lit) 0, var(--pixel-lit) 1px, transparent 1px, transparent 3px); }
+  .plot.filled .col:not(.empty) { background: var(--pixel-lit); }
+  .join { position: absolute; top: -3px; width: 3px; background: var(--pixel-lit); }
+  .join.left { left: 0; }
+  .join.right { right: 0; }
+  .plot { --pixel-cycle: var(--pixel-cycle-color, var(--state-climate-heat-color, var(--accent-color, #e8b04a))); }
+  .plot .col.cooling { --pixel-cycle: var(--pixel-cycle-color, var(--state-climate-cool-color, #7fb0d0)); }
+  .plot.cycled .col:not(.running) { background: none; }
+  .plot.cycled .col.running { background-image: repeating-linear-gradient(0deg, var(--pixel-cycle) 0, var(--pixel-cycle) 1px, transparent 1px, transparent 3px); }
+  .plot.cycled.filled .col.running { background: var(--pixel-cycle); }
   @media (prefers-reduced-motion: reduce) { .knob { transition: none; } }
 `;
 
-const TOGGLE_MARKUP = {
-  card: '<ha-card><div class="line"><span class="icon"></span><span class="name"></span><button class="switch" role="switch"><span class="well"><span class="knob"></span></span></button></div></ha-card>',
-  row: '<div class="line"><span class="icon"></span><span class="name"></span><button class="switch" role="switch"><span class="well"><span class="knob"></span></span></button></div>',
-  feature: '<button class="switch wide" role="switch"><span class="well"><span class="knob"></span></span></button>',
+const CONTROL_FRAME = {
+  card: (control) => `<ha-card><div class="line"><span class="icon"></span><span class="name"></span>${control}</div></ha-card>`,
+  row: (control) => `<div class="line"><span class="icon"></span><span class="name"></span>${control}</div>`,
+  feature: (control) => `<div class="wide">${control}</div>`,
+  panel: (control) => `<ha-card><div class="line"><span class="icon"></span><span class="name"></span></div><div class="body">${control}</div></ha-card>`,
 };
 
-const CAN_TOGGLE = ['light', 'switch', 'fan', 'input_boolean', 'automation', 'humidifier', 'siren', 'group'];
 const domainOf = (entityId) => String(entityId || '').split('.')[0];
-const canToggle = (entityId) => CAN_TOGGLE.indexOf(domainOf(entityId)) >= 0;
-const firstToggleEntity = (hass) => Object.keys((hass && hass.states) || {}).filter(canToggle)[0];
+const firstEntityOf = (hass, domains) => Object.keys((hass && hass.states) || {}).filter((id) => domains.indexOf(domainOf(id)) >= 0)[0];
+const keyHtml = (label, attributes = '') => `<button class="key" ${attributes}><span class="face">${label}</span></button>`;
+const segmentsHtml = (count) => new Array(count + 1).join('<span class="seg"></span>');
+const fillSegments = (bar, fraction) => {
+  const segments = bar.querySelectorAll('.seg');
+  const lit = Math.round(fraction * segments.length);
+  segments.forEach((segment, i) => segment.classList.toggle('on', i < lit));
+};
+const fractionOf = (value, min, max) => (max > min && isFinite(value) ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0);
 
-class PixelToggle extends HTMLElement {
+// Home Assistant's own wording when it offers it, plain English otherwise.
+const haWord = (hass, key, fallback) => (hass && hass.localize && hass.localize(key)) || fallback;
+const stateWord = (hass, stateObj, state) => (hass.formatEntityState ? hass.formatEntityState(stateObj, state) : state);
+
+// Units are drawn smaller than the number, but never too small to read.
+const unitPixel = (px) => (px <= 2 ? px : Math.round(px / 2));
+// A state as pixel numerals when every character has a glyph, as text otherwise.
+const pixelOrText = (text, px) => ([...String(text)].every(hasGlyph) ? pixText(text, px) : esc(text));
+const valueHtml = (stateObj, px) => {
+  if (!stateObj) return '';
+  const unit = stateObj.attributes.unit_of_measurement || '';
+  return `${pixelOrText(stateObj.state, px)}${unit ? `<span class="unit">${pixelOrText(unit, unitPixel(px))}</span>` : ''}`;
+};
+
+class PixelControl extends HTMLElement {
+  static get frame() { return this.layout; }
+
+  static getStubConfig(hass) {
+    if (this.layout === 'feature') return { type: `custom:${this.tag}` };
+    return { entity: firstEntityOf(hass, this.domains) || `${this.domains[0]}.example` };
+  }
+
+  static getConfigForm() {
+    return { schema: [{ name: 'entity', required: true, selector: { entity: { domain: this.domains } } }, { name: 'name', selector: { text: {} } }] };
+  }
+
   setConfig(config) {
-    if (this.constructor.layout !== 'feature' && !(config && config.entity)) throw new Error('pixel toggle: "entity" is required');
+    if (this.constructor.layout !== 'feature' && !(config && config.entity)) throw new Error(`${this.constructor.tag}: "entity" is required`);
     this._config = { ...config };
     this._draw();
   }
@@ -2101,38 +2192,44 @@ class PixelToggle extends HTMLElement {
   }
 
   getCardSize() {
-    return 1;
+    return this.constructor.rows || 1;
   }
 
   getGridOptions() {
-    return { columns: 6, rows: 1, min_columns: 3 };
+    return { columns: 6, rows: this.constructor.rows || 1, min_columns: 3 };
   }
 
   _entityId() {
     return (this._config && this._config.entity) || (this._context && this._context.entity_id);
   }
 
+  _call(domain, service, data) {
+    this._hass.callService(domain, service, { entity_id: this._entityId(), ...(data || {}) });
+  }
+
   _build() {
     this.attachShadow({ mode: 'open' });
-    this.shadowRoot.innerHTML = `<style>${TOGGLE_STYLE}</style>${TOGGLE_MARKUP[this.constructor.layout]}`;
-    this.shadowRoot.querySelector('.switch').addEventListener('click', (ev) => this._toggle(ev));
+    this.shadowRoot.innerHTML = `<style>${CONTROL_STYLE}</style>${CONTROL_FRAME[this.constructor.frame](this.constructor.markup)}`;
+    // A tap on a control belongs to the control: the card underneath must not
+    // open its dialog. A tap beside it (icon, name, plot) opens the entity's
+    // own dialog, as Home Assistant's cards do.
+    this.shadowRoot.addEventListener('click', (ev) => {
+      if (ev.target.closest('button, .bar')) ev.stopPropagation();
+      else if (ev.target.closest('.line, .plot')) this._openDetails();
+    });
     const iconBox = this.shadowRoot.querySelector('.icon');
     if (iconBox && customElements.get('ha-state-icon')) iconBox.appendChild(document.createElement('ha-state-icon'));
-    else if (iconBox) this.shadowRoot.querySelector('.line').classList.add('bare');
+    else if (iconBox) iconBox.parentNode.classList.add('bare');
+    this._wire(this.shadowRoot);
   }
 
   _draw() {
     if (!this._config || !this._hass) return;
     if (!this.shadowRoot) this._build();
-    const entityId = this._entityId();
-    const stateObj = this._hass.states[entityId];
-    const name = this._config.name || (stateObj && stateObj.attributes.friendly_name) || entityId || '';
-    const button = this.shadowRoot.querySelector('.switch');
-    button.setAttribute('aria-checked', stateObj && stateObj.state === 'on' ? 'true' : 'false');
-    button.setAttribute('aria-label', name);
-    button.disabled = !stateObj || stateObj.state === 'unavailable';
+    const stateObj = this._hass.states[this._entityId()];
+    this._name = this._config.name || (stateObj && stateObj.attributes.friendly_name) || this._entityId() || '';
     const label = this.shadowRoot.querySelector('.name');
-    if (label) label.textContent = name;
+    if (label) label.textContent = this._name;
     const iconBox = this.shadowRoot.querySelector('.icon');
     if (iconBox) iconBox.classList.toggle('on', !!stateObj && stateObj.state === 'on');
     const icon = this.shadowRoot.querySelector('ha-state-icon');
@@ -2140,45 +2237,502 @@ class PixelToggle extends HTMLElement {
       icon.hass = this._hass;
       icon.stateObj = stateObj;
     }
+    this._update(stateObj, !stateObj || stateObj.state === 'unavailable');
   }
 
-  // The tap belongs to the switch: the card underneath must not open its dialog.
-  _toggle(ev) {
-    ev.stopPropagation();
+  _openDetails() {
     const entityId = this._entityId();
-    if (entityId) this._hass.callService('homeassistant', 'toggle', { entity_id: entityId });
+    if (entityId) this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  _wire() {}
+
+  _update() {}
+}
+
+// --- toggle
+const CAN_TOGGLE = ['light', 'switch', 'fan', 'input_boolean', 'automation', 'humidifier', 'siren', 'group'];
+
+class PixelToggle extends PixelControl {
+  static get domains() { return CAN_TOGGLE; }
+  static get markup() { return '<button class="switch" role="switch"><span class="well"><span class="knob"></span></span></button>'; }
+
+  _wire(root) {
+    root.querySelector('.switch').addEventListener('click', () => this._call('homeassistant', 'toggle'));
+  }
+
+  _update(stateObj, unavailable) {
+    const button = this.shadowRoot.querySelector('.switch');
+    button.setAttribute('aria-checked', stateObj && stateObj.state === 'on' ? 'true' : 'false');
+    button.setAttribute('aria-label', this._name);
+    button.disabled = unavailable;
   }
 }
 
-class PixelToggleCard extends PixelToggle {
-  static get layout() { return 'card'; }
+// --- button
+const PRESS_SERVICE = {
+  scene: ['scene', 'turn_on'], script: ['script', 'turn_on'], automation: ['automation', 'trigger'],
+  button: ['button', 'press'], input_button: ['input_button', 'press'],
+};
 
-  static getStubConfig(hass) {
-    return { entity: firstToggleEntity(hass) || 'light.example' };
+class PixelButton extends PixelControl {
+  static get domains() { return Object.keys(PRESS_SERVICE); }
+  static get markup() { return keyHtml('', 'data-press'); }
+
+  _wire(root) {
+    root.querySelector('.key').addEventListener('click', () => {
+      const service = PRESS_SERVICE[domainOf(this._entityId())] || ['homeassistant', 'toggle'];
+      this._call(service[0], service[1]);
+    });
   }
 
-  static getConfigForm() {
-    return { schema: [{ name: 'entity', required: true, selector: { entity: { domain: CAN_TOGGLE } } }, { name: 'name', selector: { text: {} } }] };
+  _update(stateObj, unavailable) {
+    const button = this.shadowRoot.querySelector('.key');
+    const fallback = this.constructor.layout === 'feature' ? this._name : haWord(this._hass, 'ui.card.script.run', 'Run');
+    button.querySelector('.face').textContent = this._config.label || fallback;
+    button.setAttribute('aria-label', this._name);
+    button.disabled = unavailable;
   }
 }
 
-class PixelToggleRow extends PixelToggle {
-  static get layout() { return 'row'; }
-}
+// --- value
+class PixelValue extends PixelControl {
+  static get domains() { return ['sensor', 'number', 'input_number', 'counter']; }
+  static get markup() { return '<span class="value"></span>'; }
 
-class PixelToggleFeature extends PixelToggle {
-  static get layout() { return 'feature'; }
-
-  static getStubConfig() {
-    return { type: 'custom:pixel-toggle-feature' };
+  _update(stateObj) {
+    this.shadowRoot.querySelector('.value').innerHTML = valueHtml(stateObj, this._config.size || 2);
   }
 }
 
+// --- choice: one key per mode or option
+const CHOICE_KIND = {
+  climate: { options: (s) => s.attributes.hvac_modes, service: ['climate', 'set_hvac_mode', 'hvac_mode'] },
+  select: { options: (s) => s.attributes.options, service: ['select', 'select_option', 'option'] },
+  input_select: { options: (s) => s.attributes.options, service: ['input_select', 'select_option', 'option'] },
+};
+const drawChoices = (box, hass, stateObj) => {
+  const kind = stateObj && CHOICE_KIND[domainOf(stateObj.entity_id)];
+  const options = (kind && kind.options(stateObj)) || [];
+  const signature = `${options.join('|')}#${stateObj ? stateObj.state : ''}`;
+  if (box.dataset.signature === signature) return;
+  box.dataset.signature = signature;
+  box.innerHTML = options.map((option) => keyHtml(esc(stateWord(hass, stateObj, option)), `data-option="${esc(option)}" aria-pressed="${option === stateObj.state}"`)).join('');
+  box.querySelectorAll('.key').forEach((key) => key.classList.toggle('on', key.dataset.option === stateObj.state));
+};
+const wireChoices = (box, control) => {
+  box.addEventListener('click', (ev) => {
+    const key = ev.target.closest('[data-option]');
+    const kind = CHOICE_KIND[domainOf(control._entityId())];
+    if (key && kind) control._call(kind.service[0], kind.service[1], { [kind.service[2]]: key.dataset.option });
+  });
+};
+
+class PixelChoice extends PixelControl {
+  static get domains() { return Object.keys(CHOICE_KIND); }
+  static get frame() { return this.layout === 'feature' ? 'feature' : this.layout === 'row' ? 'row' : 'panel'; }
+  static get rows() { return 2; }
+  static get markup() { return '<div class="choices"></div>'; }
+
+  _wire(root) {
+    wireChoices(root.querySelector('.choices'), this);
+  }
+
+  _update(stateObj) {
+    drawChoices(this.shadowRoot.querySelector('.choices'), this._hass, stateObj);
+  }
+}
+
+// --- gauge and slider: a bar of segments
+const numberOf = (config, stateObj, key, fallback) => {
+  if (config[key] !== undefined) return Number(config[key]);
+  return stateObj && stateObj.attributes[key] !== undefined ? Number(stateObj.attributes[key]) : fallback;
+};
+
+class PixelGauge extends PixelControl {
+  static get domains() { return ['sensor', 'number', 'input_number', 'counter']; }
+  static get frame() { return this.layout === 'card' ? 'panel' : this.layout; }
+  static get rows() { return 2; }
+  static get markup() { return `<span class="gauge"><span class="bar">${segmentsHtml(10)}</span><span class="value"></span></span>`; }
+
+  _update(stateObj) {
+    const min = numberOf(this._config, stateObj, 'min', 0);
+    const max = numberOf(this._config, stateObj, 'max', 100);
+    fillSegments(this.shadowRoot.querySelector('.bar'), fractionOf(stateObj ? Number(stateObj.state) : NaN, min, max));
+    this.shadowRoot.querySelector('.value').innerHTML = valueHtml(stateObj, 2);
+  }
+}
+
+const SLIDER_SEGMENTS = 16;
+const numberSlider = (domain) => ({
+  read: (s) => fractionOf(Number(s.state), Number(s.attributes.min), Number(s.attributes.max)),
+  write: (fraction, s) => {
+    const min = Number(s.attributes.min);
+    const step = Number(s.attributes.step) || 1;
+    const value = min + Math.round((fraction * (Number(s.attributes.max) - min)) / step) * step;
+    return [domain, 'set_value', { value: Number(value.toFixed(6)) }];
+  },
+});
+const SLIDER_KIND = {
+  light: {
+    read: (s) => (s.state === 'on' ? (Number(s.attributes.brightness) || 255) / 255 : 0),
+    write: (fraction) => (fraction > 0 ? ['light', 'turn_on', { brightness_pct: Math.round(fraction * 100) }] : ['light', 'turn_off', {}]),
+  },
+  cover: {
+    read: (s) => fractionOf(Number(s.attributes.current_position), 0, 100),
+    write: (fraction) => ['cover', 'set_cover_position', { position: Math.round(fraction * 100) }],
+  },
+  fan: {
+    read: (s) => (s.state === 'on' ? fractionOf(Number(s.attributes.percentage), 0, 100) : 0),
+    write: (fraction) => ['fan', 'set_percentage', { percentage: Math.round(fraction * 100) }],
+  },
+  media_player: {
+    read: (s) => fractionOf(Number(s.attributes.volume_level), 0, 1),
+    write: (fraction) => ['media_player', 'volume_set', { volume_level: Number(fraction.toFixed(2)) }],
+  },
+  number: numberSlider('number'),
+  input_number: numberSlider('input_number'),
+};
+
+class PixelSlider extends PixelControl {
+  static get domains() { return Object.keys(SLIDER_KIND); }
+  static get markup() { return `<span class="bar" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100">${segmentsHtml(SLIDER_SEGMENTS)}</span>`; }
+
+  _wire(root) {
+    const bar = root.querySelector('.bar');
+    const fractionAt = (ev) => {
+      const box = bar.getBoundingClientRect();
+      return Math.round(fractionOf(ev.clientX, box.left, box.right) * SLIDER_SEGMENTS) / SLIDER_SEGMENTS;
+    };
+    bar.addEventListener('pointerdown', (ev) => {
+      if (this._unavailable) return;
+      if (bar.setPointerCapture) bar.setPointerCapture(ev.pointerId);
+      this._dragging = true;
+      this._show(fractionAt(ev));
+    });
+    bar.addEventListener('pointermove', (ev) => {
+      if (this._dragging) this._show(fractionAt(ev));
+    });
+    bar.addEventListener('pointerup', (ev) => {
+      if (!this._dragging) return;
+      this._dragging = false;
+      this._set(fractionAt(ev));
+    });
+    bar.addEventListener('pointercancel', () => {
+      this._dragging = false;
+      this._draw();
+    });
+    bar.addEventListener('keydown', (ev) => {
+      const move = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key];
+      if (!move || this._unavailable) return;
+      ev.preventDefault();
+      this._set(Math.min(1, Math.max(0, this._fraction + move / SLIDER_SEGMENTS)));
+    });
+  }
+
+  _show(fraction) {
+    const bar = this.shadowRoot.querySelector('.bar');
+    this._fraction = fraction;
+    fillSegments(bar, fraction);
+    bar.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+  }
+
+  _set(fraction) {
+    const stateObj = this._hass.states[this._entityId()];
+    const kind = SLIDER_KIND[domainOf(this._entityId())];
+    if (!stateObj || !kind) return;
+    this._show(fraction);
+    const service = kind.write(fraction, stateObj);
+    this._call(service[0], service[1], service[2]);
+  }
+
+  _update(stateObj, unavailable) {
+    this._unavailable = unavailable;
+    const bar = this.shadowRoot.querySelector('.bar');
+    bar.setAttribute('aria-label', this._name);
+    bar.style.opacity = unavailable ? '0.4' : '';
+    const kind = SLIDER_KIND[domainOf(this._entityId())];
+    if (!this._dragging) this._show(stateObj && kind && !unavailable ? kind.read(stateObj) : 0);
+  }
+}
+
+// --- thermostat: value, two keys and a choice
+class PixelThermostat extends PixelControl {
+  static get domains() { return ['climate']; }
+  static get frame() { return 'panel'; }
+  static get rows() { return 5; }
+  static get markup() {
+    return `<div class="thermo"><div class="now value"></div><div class="action"></div>
+      <div class="target">${keyHtml(pixText('-', 3), 'data-step="-1"')}<span class="set value"></span>${keyHtml(pixText('+', 3), 'data-step="1"')}</div>
+      <div class="choices"></div></div>`;
+  }
+
+  _wire(root) {
+    wireChoices(root.querySelector('.choices'), this);
+    root.querySelector('.target').addEventListener('click', (ev) => {
+      const key = ev.target.closest('[data-step]');
+      const stateObj = this._hass.states[this._entityId()];
+      if (!key || !stateObj || !isFinite(Number(stateObj.attributes.temperature))) return;
+      const step = Number(stateObj.attributes.target_temp_step) || 0.5;
+      const wanted = Number(stateObj.attributes.temperature) + Number(key.dataset.step) * step;
+      const min = numberOf({}, stateObj, 'min_temp', -Infinity);
+      const max = numberOf({}, stateObj, 'max_temp', Infinity);
+      this._call('climate', 'set_temperature', { temperature: Number(Math.min(max, Math.max(min, wanted)).toFixed(2)) });
+    });
+  }
+
+  _update(stateObj, unavailable) {
+    const root = this.shadowRoot;
+    const attributes = (stateObj && stateObj.attributes) || {};
+    const unit = (this._hass.config && this._hass.config.unit_system && this._hass.config.unit_system.temperature) || '';
+    const reading = (value, px) => (isFinite(Number(value)) && value !== null && value !== undefined ? `${pixText(String(value), px)}<span class="unit">${pixelOrText(unit, unitPixel(px))}</span>` : pixText('-', px));
+    root.querySelector('.now').innerHTML = reading(attributes.current_temperature, 5);
+    root.querySelector('.set').innerHTML = reading(attributes.temperature, 3);
+    root.querySelector('.action').textContent = stateObj && attributes.hvac_action && this._hass.formatEntityAttributeValue ? this._hass.formatEntityAttributeValue(stateObj, 'hvac_action') : '';
+    root.querySelectorAll('[data-step]').forEach((key) => {
+      key.disabled = unavailable || !isFinite(Number(attributes.temperature)) || attributes.temperature === null;
+      key.setAttribute('aria-label', key.dataset.step === '1' ? '+' : '-');
+    });
+    drawChoices(root.querySelector('.choices'), this._hass, stateObj);
+  }
+}
+
+// --- alarm keypad
+const ALARM_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0'];
+const ALARM_ACTIONS = {
+  disarmed: [['alarm_arm_home', 'arm_home', 'Arm home'], ['alarm_arm_away', 'arm_away', 'Arm away']],
+  other: [['alarm_disarm', 'disarm', 'Disarm']],
+};
+
+class PixelAlarm extends PixelControl {
+  static get domains() { return ['alarm_control_panel']; }
+  static get frame() { return 'panel'; }
+  static get rows() { return 6; }
+  static get markup() {
+    return `<div class="alarm"><div class="state"></div><div class="code"></div>
+      <div class="pad">${ALARM_KEYS.map((k) => keyHtml(pixText(k, 2), `data-digit="${k}" aria-label="${k}"`)).join('')}</div>
+      <div class="choices"></div></div>`;
+  }
+
+  _wire(root) {
+    this._code = '';
+    root.querySelector('.pad').addEventListener('click', (ev) => {
+      const key = ev.target.closest('[data-digit]');
+      if (!key) return;
+      this._code = key.dataset.digit === 'C' ? '' : this._code + key.dataset.digit;
+      this._draw();
+    });
+    root.querySelector('.choices').addEventListener('click', (ev) => {
+      const key = ev.target.closest('[data-service]');
+      if (!key) return;
+      this._call('alarm_control_panel', key.dataset.service, this._code ? { code: this._code } : {});
+      this._code = '';
+      this._draw();
+    });
+  }
+
+  _update(stateObj, unavailable) {
+    const root = this.shadowRoot;
+    const needsCode = !!(stateObj && stateObj.attributes.code_format);
+    root.querySelector('.state').textContent = stateObj ? stateWord(this._hass, stateObj, stateObj.state) : '';
+    root.querySelector('.code').innerHTML = new Array(this._code.length + 1).join('<span class="dot"></span>');
+    root.querySelector('.code').style.display = needsCode ? '' : 'none';
+    root.querySelector('.pad').style.display = needsCode ? '' : 'none';
+    const actions = unavailable ? [] : ALARM_ACTIONS[stateObj.state === 'disarmed' ? 'disarmed' : 'other'];
+    const box = root.querySelector('.choices');
+    const signature = actions.map((a) => a[0]).join('|');
+    if (box.dataset.signature !== signature) {
+      box.dataset.signature = signature;
+      box.innerHTML = actions.map((a) => keyHtml(esc(haWord(this._hass, `ui.card.alarm_control_panel.${a[1]}`, a[2])), `data-service="${a[0]}"`)).join('');
+    }
+  }
+}
+
+// --- graph: the last hours of an entity, one column per slice of time.
+// With a cycle such as heating, only the columns where it was running are
+// filled, in the cycle's colour; the rest of the curve stays a bare line.
+const GRAPH_COLUMNS = 48;
+const GRAPH_REFRESH_MS = 5 * 60 * 1000;
+const GRAPH_STYLES = ['stripes', 'line', 'filled'];
+const ACTIVE_WORDS = ['on', 'heating', 'cooling', 'drying', 'fan', 'preheating', 'defrosting', 'open', 'home', 'playing', 'active'];
+// A number stays a number; a word becomes 1 when it means "running", 0 otherwise.
+const graphValue = (raw) => {
+  if (raw === null || raw === undefined || raw === '' || raw === 'unavailable' || raw === 'unknown') return NaN;
+  if (isFinite(Number(raw))) return Number(raw);
+  return ACTIVE_WORDS.indexOf(String(raw)) >= 0 ? 1 : 0;
+};
+// A cycle keeps one more distinction, so cooling can have its own colour.
+const COOLING = 2;
+const cycleValue = (raw) => (raw === 'cooling' ? COOLING : graphValue(raw));
+// What to draw: an entity's state, or one of its attributes.
+const graphSeries = (entity, attribute) => ({ entity, attribute: attribute || null });
+const readPoint = (point, series) => (series.attribute ? (point.a || {})[series.attribute] : point.s);
+// History points [{ s: state, a: attributes, lu: seconds }] -> one value per
+// column, the last known one carried forward.
+const columnsOf = (points, series, startMs, endMs, toValue) => {
+  const columns = [];
+  let last = NaN;
+  let next = 0;
+  for (let i = 0; i < GRAPH_COLUMNS; i++) {
+    const columnEnd = startMs + ((i + 1) * (endMs - startMs)) / GRAPH_COLUMNS;
+    while (next < points.length && points[next].lu * 1000 <= columnEnd) {
+      const value = toValue(readPoint(points[next], series));
+      if (isFinite(value)) last = value;
+      next++;
+    }
+    columns.push(last);
+  }
+  return columns;
+};
+// Column heights in percent, and the short vertical strokes that join one
+// step to the next so the tops read as one line.
+const plotHtml = (columns, cycle) => {
+  const known = columns.filter(isFinite);
+  const min = Math.min.apply(null, known);
+  const max = Math.max.apply(null, known);
+  const heights = columns.map((value) => (isFinite(value) ? 8 + Math.round((max > min ? fractionOf(value, min, max) : 0.5) * 92) : 0));
+  const join = (height, neighbour, side) => (neighbour > 0 && height > neighbour ? `<i class="join ${side}" style="height:${Math.round(((height - neighbour) / height) * 100)}%"></i>` : '');
+  return heights.map((height, i) => (height
+    ? `<span class="col${cycle && cycle[i] > 0 ? ' running' : ''}${cycle && cycle[i] === COOLING ? ' cooling' : ''}" style="height:${height}%">${join(height, heights[i - 1] || 0, 'left')}${join(height, heights[i + 1] || 0, 'right')}</span>`
+    : '<span class="col empty"></span>')).join('');
+};
+
+class PixelGraph extends PixelControl {
+  static get domains() { return ['sensor', 'climate', 'binary_sensor', 'number', 'input_number', 'switch', 'light', 'input_boolean']; }
+  static get frame() { return 'panel'; }
+  static get rows() { return 3; }
+  static get markup() { return '<div class="graph"><div class="top"><span class="value"></span><span class="range"></span></div><div class="plot"></div></div>'; }
+
+  // Pointing at a column shows its value and its time in place of the range.
+  _wire(root) {
+    const plot = root.querySelector('.plot');
+    const point = (ev) => {
+      const shown = this._shown;
+      if (!shown) return;
+      const box = plot.getBoundingClientRect();
+      const index = Math.min(GRAPH_COLUMNS - 1, Math.floor(fractionOf(ev.clientX, box.left, box.right) * GRAPH_COLUMNS));
+      const at = new Date(shown.startMs + ((index + 1) * (shown.endMs - shown.startMs)) / GRAPH_COLUMNS);
+      const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      plot.querySelectorAll('.col').forEach((column, i) => column.classList.toggle('pointed', i === index));
+      root.querySelector('.range').textContent = isFinite(shown.columns[index]) ? `${shown.columns[index]} \u00b7 ${time}` : time;
+    };
+    const release = () => {
+      plot.querySelectorAll('.pointed').forEach((column) => column.classList.remove('pointed'));
+      root.querySelector('.range').textContent = this._shown ? this._shown.range : '';
+    };
+    plot.addEventListener('pointermove', point);
+    plot.addEventListener('pointerdown', point);
+    plot.addEventListener('pointerleave', release);
+    plot.addEventListener('pointercancel', release);
+  }
+
+  // History is asked for once the card is on the page, whichever comes first: the page or the data.
+  connectedCallback() {
+    this._draw();
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this._timer);
+    this._asked = null;
+  }
+
+  // A thermostat needs no options: its temperature as the curve, its heating as the cycle.
+  _series() {
+    const config = this._config;
+    const entity = this._entityId();
+    const isClimate = domainOf(entity) === 'climate';
+    const cycleEntity = config.cycle || (isClimate ? entity : null);
+    return {
+      main: graphSeries(entity, config.attribute || (isClimate ? 'current_temperature' : null)),
+      cycle: cycleEntity ? graphSeries(cycleEntity, config.cycle_attribute || (domainOf(cycleEntity) === 'climate' ? 'hvac_action' : null)) : null,
+    };
+  }
+
+  _update(stateObj) {
+    const main = this._series().main;
+    const temperatureUnit = (this._hass.config && this._hass.config.unit_system && this._hass.config.unit_system.temperature) || '';
+    const unit = main.attribute && main.attribute.indexOf('temperature') >= 0 ? temperatureUnit : '';
+    const shown = stateObj && main.attribute ? { ...stateObj, state: String(stateObj.attributes[main.attribute]), attributes: { unit_of_measurement: unit } } : stateObj;
+    this.shadowRoot.querySelector('.value').innerHTML = valueHtml(shown, 3);
+    const style = GRAPH_STYLES.indexOf(this._config.style) >= 0 ? this._config.style : 'stripes';
+    this._style = style;
+    this.style.setProperty('--pixel-lit', this._config.color ? cssColor(this._config.color) : '');
+    this.style.setProperty('--pixel-cycle-color', this._config.cycle_color ? cssColor(this._config.cycle_color) : '');
+    if (this._asked !== this._entityId() && this.isConnected) this._ask();
+  }
+
+  _ask() {
+    this._asked = this._entityId();
+    clearTimeout(this._timer);
+    if (!this._hass.callWS) return;
+    const series = this._series();
+    const wanted = [series.main].concat(series.cycle ? [series.cycle] : []);
+    const withAttributes = wanted.some((one) => one.attribute);
+    const endMs = Date.now();
+    const startMs = endMs - (Number(this._config.hours) || 24) * 3600 * 1000;
+    this._hass.callWS({
+      type: 'history/history_during_period',
+      entity_ids: wanted.map((one) => one.entity).filter((id, i, all) => all.indexOf(id) === i),
+      minimal_response: !withAttributes, no_attributes: !withAttributes,
+      start_time: new Date(startMs).toISOString(), end_time: new Date(endMs).toISOString(),
+    }).then((history) => {
+      const columns = (one, toValue) => columnsOf((history && history[one.entity]) || [], one, startMs, endMs, toValue);
+      this._plot(columns(series.main, graphValue), series.cycle ? columns(series.cycle, cycleValue) : null, startMs, endMs);
+    }, () => this._plot([], null, startMs, endMs));
+    this._timer = setTimeout(() => {
+      if (this.isConnected) this._ask();
+    }, GRAPH_REFRESH_MS);
+  }
+
+  _plot(columns, cycle, startMs, endMs) {
+    const known = columns.filter(isFinite);
+    const min = Math.min.apply(null, known);
+    const max = Math.max.apply(null, known);
+    const range = known.length && max > 1 ? `${min} / ${max}` : '';
+    this._shown = { columns, startMs, endMs, range };
+    this.shadowRoot.querySelector('.range').textContent = range;
+    const plot = this.shadowRoot.querySelector('.plot');
+    plot.className = `plot ${this._style}${cycle ? ' cycled' : ''}`;
+    plot.innerHTML = plotHtml(columns, cycle);
+  }
+}
+
+const ALL_LAYOUTS = ['card', 'row', 'feature'];
 const PIXEL_CONTROLS = [
-  { tag: 'pixel-toggle-card', element: PixelToggleCard, card: { name: 'Pixel Toggle', description: 'A pixel-art on/off switch for one entity.' } },
-  { tag: 'pixel-toggle-row', element: PixelToggleRow },
-  { tag: 'pixel-toggle-feature', element: PixelToggleFeature, feature: { name: 'Pixel toggle' } },
+  { name: 'toggle', base: PixelToggle, layouts: ALL_LAYOUTS, title: 'Pixel Toggle', description: 'A pixel-art on/off switch for one entity.' },
+  { name: 'button', base: PixelButton, layouts: ALL_LAYOUTS, title: 'Pixel Button', description: 'A pixel-art button that runs a scene, a script or a button entity.' },
+  { name: 'value', base: PixelValue, layouts: ALL_LAYOUTS, title: 'Pixel Value', description: 'A sensor reading in pixel numerals.' },
+  { name: 'choice', base: PixelChoice, layouts: ALL_LAYOUTS, title: 'Pixel Choice', description: 'Pixel-art keys for the modes of a thermostat or the options of a select.' },
+  { name: 'gauge', base: PixelGauge, layouts: ALL_LAYOUTS, title: 'Pixel Gauge', description: 'A sensor reading as a bar of pixel segments.' },
+  { name: 'slider', base: PixelSlider, layouts: ALL_LAYOUTS, title: 'Pixel Slider', description: 'A pixel-art slider for brightness, covers, volume, fans and numbers.' },
+  { name: 'thermostat', base: PixelThermostat, layouts: ['card'], title: 'Pixel Thermostat', description: 'A pixel-art thermostat: temperature, target and modes.' },
+  { name: 'alarm', base: PixelAlarm, layouts: ['card'], title: 'Pixel Alarm', description: 'A pixel-art keypad to arm and disarm an alarm.' },
+  { name: 'graph', base: PixelGraph, layouts: ['card'], title: 'Pixel Graph', description: 'The last hours of a sensor or a thermostat as a pixel curve, with an optional on/off cycle.' },
 ];
+
+const registerPixelControls = () => {
+  window.customCardFeatures = window.customCardFeatures || [];
+  PIXEL_CONTROLS.forEach((control) => control.layouts.forEach((layout) => {
+    const tag = `pixel-${control.name}-${layout}`;
+    if (customElements.get(tag)) return;
+    customElements.define(tag, class extends control.base {
+      static get layout() { return layout; }
+      static get tag() { return tag; }
+    });
+    if (layout === 'card') {
+      window.customCards.push({ type: tag, name: control.title, description: control.description, preview: true, documentationURL: 'https://github.com/aperrot42/pixel-weather-card' });
+    }
+    if (layout === 'feature') {
+      const supports = (entityId) => control.base.domains.indexOf(domainOf(entityId)) >= 0;
+      window.customCardFeatures.push({
+        type: tag,
+        name: control.title,
+        isSupported: (hass, context) => supports(context && context.entity_id),
+        supported: (stateObj) => supports(stateObj && stateObj.entity_id),
+      });
+    }
+  }));
+};
 
 offerPixelFont();
 if (!customElements.get(PWC_TAG)) customElements.define(PWC_TAG, PixelWeatherCard);
@@ -2194,21 +2748,7 @@ if (!window.customCards.some((c) => c.type === PWC_TAG)) {
   });
 }
 
-window.customCardFeatures = window.customCardFeatures || [];
-PIXEL_CONTROLS.forEach((control) => {
-  if (!customElements.get(control.tag)) customElements.define(control.tag, control.element);
-  if (control.card && !window.customCards.some((c) => c.type === control.tag)) {
-    window.customCards.push({ type: control.tag, name: control.card.name, description: control.card.description, preview: true, documentationURL: 'https://github.com/aperrot42/pixel-weather-card' });
-  }
-  if (control.feature && !window.customCardFeatures.some((f) => f.type === control.tag)) {
-    window.customCardFeatures.push({
-      type: control.tag,
-      name: control.feature.name,
-      isSupported: (hass, context) => canToggle(context && context.entity_id),
-      supported: (stateObj) => canToggle(stateObj && stateObj.entity_id),
-    });
-  }
-});
+registerPixelControls();
 
 // eslint-disable-next-line no-console
 console.info(`%c PIXEL-WEATHER-CARD %c ${PWC_VERSION} `, 'background:#cdb48a;color:#1b1814;font-weight:bold', 'background:#1b1814;color:#f4ead6');

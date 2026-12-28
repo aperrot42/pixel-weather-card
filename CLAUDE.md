@@ -22,7 +22,8 @@ optional pixel dog."
   Open-Meteo, and only with `source: open-meteo` (ADR 0006).
 - Not a dashboard framework: `cards:` only stacks ordinary cards vertically.
 - Not a rewrite of Home Assistant's cards: pixel controls (ADR 0011) are
-  small pieces (toggle first) that plug into the built-in cards as a card,
+  small pieces (toggle, button, value, gauge, slider, choice, plus
+  thermostat, alarm and graph cards) that plug into the built-in cards as a card,
   an entities row and a tile feature.
 - No build step, no npm dependencies, no TypeScript, no Lit. One hand-written
   file.
@@ -39,7 +40,8 @@ optional pixel dog."
   `TONES_LIGHT`, `THEMES`, `resolveLook`), the weather scene (`sceneHtml`),
   weather sources (`readEntity`, `readOpenMeteo`), capability tiers
   (`detectTier`), the card class, `STYLE` (all CSS), the embedded font, the editor (`ha-form`), pixel controls
-  (`PixelToggle` and its three wrappers, `PIXEL_CONTROLS`),
+  (`PixelControl` base, one class per control, `PIXEL_CONTROLS` lists them
+  and `registerPixelControls` makes the card, row and feature tags),
   registration. `PWC_VERSION` at the top. Everything before the card class
   is data and pure functions; only the card class touches the DOM and
   `hass`.
