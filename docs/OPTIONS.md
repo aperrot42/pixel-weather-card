@@ -32,7 +32,7 @@ The card has a visual editor for everything below except `cards`, `pet_colors`, 
 | `background_color` | the theme's ground | The ground colour. With a hex colour (`'#102030'`) the clouds, fog, sun and moon keep their distance from it, and light or dark text is chosen to stay readable. Other CSS values (`transparent`) are used as they are. |
 | `text_color` | the theme's | Colour of the clock and the temperature. |
 | `secondary_text_color` | the theme's | Colour of the weather word and AM/PM. |
-| `font` | `default` | Font of the weather word. `default`: Home Assistant's font. `pixel`: pixel capitals matching the clock. Or any CSS font family your device has, for example `monospace`. |
+| `font` | `default` | Font of the weather word. `default`: Home Assistant's font. `pixel`: pixel capitals matching the clock. `Jersey 15`: the pixel font that comes with the card. Or any CSS font family your device has, for example `monospace`. |
 | `text_size` | `normal` | `small`, `normal` or `large`, for the clock, the temperature and the word together. |
 | `show_clock` | `true` | Pixel clock in the top left corner. |
 | `show_condition` | `true` | The weather in words ("Partly cloudy"), in your Home Assistant language. |
@@ -128,7 +128,7 @@ Theme variables read from Home Assistant: `--ha-card-border-radius`, `--ha-card-
 
 1. Copy `dist/pixel-weather-card.js` into your Home Assistant `config/www/` folder.
 2. Settings, Dashboards, menu (three dots), **Resources**, **Add resource**:
-   - URL: `/local/pixel-weather-card.js?v=0.2.0`
+   - URL: `/local/pixel-weather-card.js?v=0.3.0`
    - Type: **JavaScript module**
 3. Reload the browser. After each update, change the `?v=` number so browsers fetch the new file.
 
@@ -137,6 +137,6 @@ YAML mode instead:
 ```yaml
 lovelace:
   resources:
-    - url: /local/pixel-weather-card.js?v=0.2.0
+    - url: /local/pixel-weather-card.js?v=0.3.0
       type: module
 ```

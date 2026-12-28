@@ -284,6 +284,8 @@
   } catch (e) { err = e; }
   if (err) check('missing entity renders without error', false, String(err));
 
+  check('the card offers its pixel font to the page', !!document.fonts && Array.from(document.fonts).some((face) => face.family.replace(/["\']/g, '') === 'Jersey 15'));
+
   // 6b. Sources, pets and themes, on cards kept off screen.
   const offscreen = async (conf, theHass) => {
     const el = document.createElement('pixel-weather-card');

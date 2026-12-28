@@ -23,7 +23,10 @@ optional pixel dog."
 - Not a dashboard framework: `cards:` only stacks ordinary cards vertically.
 - No build step, no npm dependencies, no TypeScript, no Lit. One hand-written
   file.
-- No external assets (fonts, images, CDNs). Everything is inline.
+- No external assets (fonts, images, CDNs). Everything is inline, including
+  the one embedded font (Jersey 15, ADR 0010, licence in
+  `FONT-LICENSE.txt`), which the card offers to the page for the companion
+  theme's pixel-font entry.
 
 ## File map
 
@@ -32,7 +35,7 @@ optional pixel dog."
   built from parts, palettes by colour role), themes (`TONES`,
   `TONES_LIGHT`, `THEMES`, `resolveLook`), the weather scene (`sceneHtml`),
   weather sources (`readEntity`, `readOpenMeteo`), capability tiers
-  (`detectTier`), the card class, `STYLE` (all CSS), the editor (`ha-form`),
+  (`detectTier`), the card class, `STYLE` (all CSS), the embedded font, the editor (`ha-form`),
   registration. `PWC_VERSION` at the top. Everything before the card class
   is data and pure functions; only the card class touches the DOM and
   `hass`.

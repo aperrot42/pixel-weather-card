@@ -20,11 +20,12 @@ Old WebViews and panel views: some old WebViews do not know the `dvh` unit Home 
 
 ## Known limits
 
-- **`cards:` is experimental.** It uses Home Assistant's own card helpers (`window.loadCardHelpers`), the usual way for a card to hold other cards. It is tested here with mock cards only, not yet in a real Home Assistant, so expect rough edges (card-specific sizing, cards that rely on their parent's layout). If the helpers are missing, the card shows a short note instead of the child cards.
-- **The visual editor** is built on Home Assistant's `ha-form` and has only been checked with a mock outside Home Assistant.
-- **The light theme, the cat, the pet colours and the built-in Open-Meteo source are new in 0.2.0** and have been checked in the preview only, not yet on a real dashboard or an old WebView.
+- **`cards:` is experimental.** It uses Home Assistant's own card helpers (`window.loadCardHelpers`), the usual way for a card to hold other cards. It has been checked on Home Assistant 2026.2 in a desktop browser with a thermostat and an entities card (they draw, and a tap on a switch works), not with every card type, so expect rough edges (card-specific sizing, cards that rely on their parent's layout). If the helpers are missing, the card shows a short note instead of the child cards.
+- **The visual editor** is built on Home Assistant's `ha-form`. It has been seen to draw on Home Assistant 2026.2, "More options" included; older versions are untested.
+- **The light theme, the cat, the pet colours and the built-in Open-Meteo source are new in 0.2.0.** The light theme has been seen on Home Assistant 2026.2 in a desktop browser; none of them has been tried on an old WebView yet.
+- **Load the card as a dashboard resource** (HACS does this). Loaded through `extra_module_url` instead, it sometimes failed to register on a first page load in testing.
 - `source: open-meteo` needs the browser to reach `api.open-meteo.com`. A dashboard behind a strict content security policy, or a device with no internet, shows "Unavailable". If a request fails, the last answer is kept.
-- A custom `font` only works if the device or the dashboard already has that font; the card downloads nothing. `font: pixel` has Latin capitals only: words in other scripts fall back to the default font, and accents are dropped.
+- The card comes with one font, Jersey 15 (Latin letters with accents). Any other custom `font` only works if the device or the dashboard already has it; the card downloads nothing. `font: pixel` has Latin capitals only: words in other scripts fall back to the default font, and accents are dropped.
 - Panel view detection relies on Home Assistant telling the card its layout (`isPanel` or `layout`). If your card does not fill the screen in a panel view, set `height: full`.
 - The pet walks along the bottom edge; child cards drawn on top can hide it.
 - The pet sleeps from 22:00 to 07:00 (Home Assistant's time zone), whatever the sun does.

@@ -48,5 +48,10 @@ In a panel view the card fills the screen, which suits a wall tablet.
 - [Weather sources](docs/SOURCES.md): any weather integration, a plain sensor, or free Open-Meteo with no setup.
 - [Compatibility and known limits](docs/COMPATIBILITY.md): old tablets, animation tiers, what is still rough.
 - [Develop and test](docs/DEVELOP.md), and the [decisions](docs/adr/README.md) behind the card.
+- [Pixel Weather Theme](https://github.com/aperrot42/pixel-weather-theme): a matching Home Assistant theme, so your other cards share the card's colours and square corners, and its pixel font if you like.
+
+## Support
+
+If you enjoy the card, you can [buy me a coffee](https://www.buymeacoffee.com/antonin.uningenieur).
 
 MIT licence, see [LICENSE](LICENSE).

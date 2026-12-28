@@ -14,3 +14,5 @@ record that replaces the old one, not by editing history.
 | [0006](0006-weather-sources.md) | Weather sources: any entity, a free default, optional Open-Meteo | Accepted, one open point |
 | [0007](0007-gallery-with-gifs.md) | A gallery page with GIFs made from the preview | Accepted |
 | [0008](0008-publication.md) | Publication through HACS | Accepted, waits for the owner's yes |
+| [0009](0009-companion-theme.md) | A companion theme, in its own repository | Accepted |
+| [0010](0010-embedded-pixel-font.md) | A pixel font embedded in the card, offered to the whole page | Accepted |
