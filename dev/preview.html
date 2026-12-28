@@ -286,6 +286,44 @@
 
   check('the card offers its pixel font to the page', !!document.fonts && Array.from(document.fonts).some((face) => face.family.replace(/["\']/g, '') === 'Jersey 15'));
 
+  // 6a. Pixel toggle, in its three forms.
+  try {
+    const calls = [];
+    const toggleHass = { ...hass, states: { ...hass.states, 'light.lamp': { entity_id: 'light.lamp', state: 'on', attributes: { friendly_name: 'Lamp' } } }, callService: (...a) => calls.push(a) };
+    const make = (tag, config, context) => {
+      const el = document.createElement(tag);
+      el.setConfig(config);
+      if (context) el.context = context;
+      el.hass = toggleHass;
+      el.style.cssText = 'position:fixed;left:-999px;top:0;width:200px';
+      document.body.appendChild(el);
+      return el;
+    };
+    const asCard = make('pixel-toggle-card', { entity: 'light.lamp' });
+    const cardSwitch = asCard.shadowRoot.querySelector('.switch');
+    check('pixel toggle card shows the state and the name', cardSwitch.getAttribute('aria-checked') === 'true' && asCard.shadowRoot.querySelector('.name').textContent === 'Lamp');
+    let reachedParent = false;
+    asCard.addEventListener('click', () => { reachedParent = true; });
+    cardSwitch.click();
+    check('a tap toggles the entity and stops there', calls.length === 1 && calls[0][0] === 'homeassistant' && calls[0][1] === 'toggle' && calls[0][2].entity_id === 'light.lamp' && !reachedParent, JSON.stringify(calls));
+    asCard.hass = { ...toggleHass, states: { ...toggleHass.states, 'light.lamp': { ...toggleHass.states['light.lamp'], state: 'off' } } };
+    check('pixel toggle follows the entity', cardSwitch.getAttribute('aria-checked') === 'false');
+    const asRow = make('pixel-toggle-row', { entity: 'light.lamp', name: 'Mine' });
+    check('pixel toggle row uses the given name', asRow.shadowRoot.querySelector('.name').textContent === 'Mine');
+    const asFeature = make('pixel-toggle-feature', { type: 'custom:pixel-toggle-feature' }, { entity_id: 'light.lamp' });
+    asFeature.shadowRoot.querySelector('.switch').click();
+    check('pixel toggle feature takes its entity from the tile', calls.length === 2 && calls[1][2].entity_id === 'light.lamp');
+    const missing = make('pixel-toggle-card', { entity: 'light.gone' });
+    check('a missing entity gives a disabled switch', missing.shadowRoot.querySelector('.switch').disabled);
+    let refused = false;
+    try { document.createElement('pixel-toggle-card').setConfig({}); } catch (e) { refused = true; }
+    check('pixel toggle card refuses a config without entity', refused);
+    check('the toggle is listed for the card and feature pickers', window.customCards.some((c) => c.type === 'pixel-toggle-card') && window.customCardFeatures.some((f) => f.type === 'pixel-toggle-feature' && f.isSupported(toggleHass, { entity_id: 'light.lamp' }) && !f.isSupported(toggleHass, { entity_id: 'sensor.x' })));
+    [asCard, asRow, asFeature, missing].forEach((el) => el.remove());
+  } catch (e) {
+    check('pixel toggle', false, String(e));
+  }
+
   // 6b. Sources, pets and themes, on cards kept off screen.
   const offscreen = async (conf, theHass) => {
     const el = document.createElement('pixel-weather-card');

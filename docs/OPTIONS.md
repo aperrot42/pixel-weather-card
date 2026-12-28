@@ -128,7 +128,7 @@ Theme variables read from Home Assistant: `--ha-card-border-radius`, `--ha-card-
 
 1. Copy `dist/pixel-weather-card.js` into your Home Assistant `config/www/` folder.
 2. Settings, Dashboards, menu (three dots), **Resources**, **Add resource**:
-   - URL: `/local/pixel-weather-card.js?v=0.3.0`
+   - URL: `/local/pixel-weather-card.js?v=0.4.0`
    - Type: **JavaScript module**
 3. Reload the browser. After each update, change the `?v=` number so browsers fetch the new file.
 
@@ -137,6 +137,6 @@ YAML mode instead:
 ```yaml
 lovelace:
   resources:
-    - url: /local/pixel-weather-card.js?v=0.3.0
+    - url: /local/pixel-weather-card.js?v=0.4.0
       type: module
 ```

@@ -5,7 +5,8 @@
  *
  * Sections, in order: strings, pixel text, pets, themes, weather scene,
  * weather sources, capability tiers, the card, style, embedded font, the
- * editor, registration. Everything before the card is data and pure functions; only
+ * editor, pixel controls, registration. Everything before the card is data
+ * and pure functions; only
  * the card touches the page and Home Assistant. See docs/adr.
  *
  * One hand-written file, no build step, no external font or image.
@@ -33,7 +34,7 @@
 (() => {
 'use strict';
 
-const PWC_VERSION = '0.3.0';
+const PWC_VERSION = '0.4.0';
 const PWC_TAG = 'pixel-weather-card';
 const PWC_EDITOR_TAG = 'pixel-weather-card-editor';
 
@@ -2032,6 +2033,153 @@ class PixelWeatherCardEditor extends HTMLElement {
   }
 }
 
+// ---------------------------------------------------------- pixel controls
+// Small pixel-art controls that plug into Home Assistant's own cards: each
+// one comes as a card, a row of the entities card and a feature of the tile
+// card (docs/adr/0011).
+const NOTCHED_CORNERS = 'polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px)';
+
+const TOGGLE_STYLE = `
+  :host { display: block; }
+  ha-card { padding: 8px 16px; }
+  .line { display: flex; align-items: center; min-height: 40px; }
+  .icon { flex: 0 0 40px; display: flex; justify-content: center; color: var(--state-icon-color, currentColor); }
+  .name { flex: 1 1 auto; min-width: 0; margin: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .line.bare .name { margin-left: 0; }
+  .switch {
+    position: relative; flex: 0 0 auto; display: block; width: 44px; height: 22px; margin: 0; padding: 0; border: 0;
+    background: var(--primary-text-color, #f4ead6); cursor: pointer;
+    -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS};
+  }
+  .switch.wide { width: 100%; height: var(--feature-height, 42px); }
+  .well {
+    position: absolute; top: 2px; left: 2px; right: 2px; bottom: 2px;
+    background: var(--secondary-background-color, #26221c);
+    -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS};
+  }
+  .knob {
+    position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 4px);
+    background: var(--disabled-text-color, #8a7d69);
+    -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS};
+    transition: left 0.15s steps(3);
+  }
+  .switch[aria-checked="true"] .knob { left: calc(50% + 2px); background: var(--switch-checked-color, var(--primary-color, #cdb48a)); }
+  .switch.wide[aria-checked="true"] .knob { background: var(--feature-color, var(--switch-checked-color, var(--primary-color, #cdb48a))); }
+  .icon.on { color: var(--state-icon-active-color, var(--primary-color, #cdb48a)); }
+  .switch:disabled { cursor: default; opacity: 0.4; }
+  .switch:focus-visible { outline: 2px solid var(--primary-color, #cdb48a); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .knob { transition: none; } }
+`;
+
+const TOGGLE_MARKUP = {
+  card: '<ha-card><div class="line"><span class="icon"></span><span class="name"></span><button class="switch" role="switch"><span class="well"><span class="knob"></span></span></button></div></ha-card>',
+  row: '<div class="line"><span class="icon"></span><span class="name"></span><button class="switch" role="switch"><span class="well"><span class="knob"></span></span></button></div>',
+  feature: '<button class="switch wide" role="switch"><span class="well"><span class="knob"></span></span></button>',
+};
+
+const CAN_TOGGLE = ['light', 'switch', 'fan', 'input_boolean', 'automation', 'humidifier', 'siren', 'group'];
+const domainOf = (entityId) => String(entityId || '').split('.')[0];
+const canToggle = (entityId) => CAN_TOGGLE.indexOf(domainOf(entityId)) >= 0;
+const firstToggleEntity = (hass) => Object.keys((hass && hass.states) || {}).filter(canToggle)[0];
+
+class PixelToggle extends HTMLElement {
+  setConfig(config) {
+    if (this.constructor.layout !== 'feature' && !(config && config.entity)) throw new Error('pixel toggle: "entity" is required');
+    this._config = { ...config };
+    this._draw();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._draw();
+  }
+
+  // Set by the tile card on a feature: which entity the tile is about.
+  set context(context) {
+    this._context = context;
+    this._draw();
+  }
+
+  getCardSize() {
+    return 1;
+  }
+
+  getGridOptions() {
+    return { columns: 6, rows: 1, min_columns: 3 };
+  }
+
+  _entityId() {
+    return (this._config && this._config.entity) || (this._context && this._context.entity_id);
+  }
+
+  _build() {
+    this.attachShadow({ mode: 'open' });
+    this.shadowRoot.innerHTML = `<style>${TOGGLE_STYLE}</style>${TOGGLE_MARKUP[this.constructor.layout]}`;
+    this.shadowRoot.querySelector('.switch').addEventListener('click', (ev) => this._toggle(ev));
+    const iconBox = this.shadowRoot.querySelector('.icon');
+    if (iconBox && customElements.get('ha-state-icon')) iconBox.appendChild(document.createElement('ha-state-icon'));
+    else if (iconBox) this.shadowRoot.querySelector('.line').classList.add('bare');
+  }
+
+  _draw() {
+    if (!this._config || !this._hass) return;
+    if (!this.shadowRoot) this._build();
+    const entityId = this._entityId();
+    const stateObj = this._hass.states[entityId];
+    const name = this._config.name || (stateObj && stateObj.attributes.friendly_name) || entityId || '';
+    const button = this.shadowRoot.querySelector('.switch');
+    button.setAttribute('aria-checked', stateObj && stateObj.state === 'on' ? 'true' : 'false');
+    button.setAttribute('aria-label', name);
+    button.disabled = !stateObj || stateObj.state === 'unavailable';
+    const label = this.shadowRoot.querySelector('.name');
+    if (label) label.textContent = name;
+    const iconBox = this.shadowRoot.querySelector('.icon');
+    if (iconBox) iconBox.classList.toggle('on', !!stateObj && stateObj.state === 'on');
+    const icon = this.shadowRoot.querySelector('ha-state-icon');
+    if (icon) {
+      icon.hass = this._hass;
+      icon.stateObj = stateObj;
+    }
+  }
+
+  // The tap belongs to the switch: the card underneath must not open its dialog.
+  _toggle(ev) {
+    ev.stopPropagation();
+    const entityId = this._entityId();
+    if (entityId) this._hass.callService('homeassistant', 'toggle', { entity_id: entityId });
+  }
+}
+
+class PixelToggleCard extends PixelToggle {
+  static get layout() { return 'card'; }
+
+  static getStubConfig(hass) {
+    return { entity: firstToggleEntity(hass) || 'light.example' };
+  }
+
+  static getConfigForm() {
+    return { schema: [{ name: 'entity', required: true, selector: { entity: { domain: CAN_TOGGLE } } }, { name: 'name', selector: { text: {} } }] };
+  }
+}
+
+class PixelToggleRow extends PixelToggle {
+  static get layout() { return 'row'; }
+}
+
+class PixelToggleFeature extends PixelToggle {
+  static get layout() { return 'feature'; }
+
+  static getStubConfig() {
+    return { type: 'custom:pixel-toggle-feature' };
+  }
+}
+
+const PIXEL_CONTROLS = [
+  { tag: 'pixel-toggle-card', element: PixelToggleCard, card: { name: 'Pixel Toggle', description: 'A pixel-art on/off switch for one entity.' } },
+  { tag: 'pixel-toggle-row', element: PixelToggleRow },
+  { tag: 'pixel-toggle-feature', element: PixelToggleFeature, feature: { name: 'Pixel toggle' } },
+];
+
 offerPixelFont();
 if (!customElements.get(PWC_TAG)) customElements.define(PWC_TAG, PixelWeatherCard);
 if (!customElements.get(PWC_EDITOR_TAG)) customElements.define(PWC_EDITOR_TAG, PixelWeatherCardEditor);
@@ -2045,6 +2193,23 @@ if (!window.customCards.some((c) => c.type === PWC_TAG)) {
     documentationURL: 'https://github.com/aperrot42/pixel-weather-card',
   });
 }
+
+window.customCardFeatures = window.customCardFeatures || [];
+PIXEL_CONTROLS.forEach((control) => {
+  if (!customElements.get(control.tag)) customElements.define(control.tag, control.element);
+  if (control.card && !window.customCards.some((c) => c.type === control.tag)) {
+    window.customCards.push({ type: control.tag, name: control.card.name, description: control.card.description, preview: true, documentationURL: 'https://github.com/aperrot42/pixel-weather-card' });
+  }
+  if (control.feature && !window.customCardFeatures.some((f) => f.type === control.tag)) {
+    window.customCardFeatures.push({
+      type: control.tag,
+      name: control.feature.name,
+      isSupported: (hass, context) => canToggle(context && context.entity_id),
+      supported: (stateObj) => canToggle(stateObj && stateObj.entity_id),
+    });
+  }
+});
+
 // eslint-disable-next-line no-console
 console.info(`%c PIXEL-WEATHER-CARD %c ${PWC_VERSION} `, 'background:#cdb48a;color:#1b1814;font-weight:bold', 'background:#1b1814;color:#f4ead6');
 })();
