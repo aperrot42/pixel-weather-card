@@ -51,7 +51,7 @@ optional pixel dog."
   ffmpeg). Run it after any visible change.
 - `docs/GALLERY.md`: one GIF per weather situation, pets, themes.
 - `docs/adr/`: architecture decision records.
-- `docs/*.png`: README screenshots, 640 x 360, each well under 300 KB.
+- `docs/*.png`: screenshots for the README and the guides, each well under 300 KB.
 - `.github/workflows/validate.yml`: `node --check` and the HACS check.
 - `hacs.json`: HACS metadata (`filename` must equal the file in `dist/`).
 - `README.md`: the short front page (English): install, the one-line
@@ -155,6 +155,26 @@ portrait use `size=360x640` inside a 500 x 640 window and crop the
 screenshot); with `--dump-dom` the viewport is about 87 px shorter than
 `--window-size`, while `--screenshot` uses the full size. Read the
 `viewport` line of the self-test, never assume.
+
+## Testing on a real Home Assistant
+
+The preview only has mocks. Before a release that touches the editor, child
+cards, the font or the pixel controls, run a throwaway Home Assistant:
+
+- `uv venv --python 3.13 venv` then `uv pip install homeassistant numpy pip
+  pymicro-vad pyspeex-noise` (the last four are needed by the `demo`
+  integration and are not pulled in by themselves).
+- `configuration.yaml`: `demo:`, `recorder:`, `history:` (the graph needs
+  it), an `http:` port other than 8123, `frontend: themes:`, and the card
+  under `lovelace: resources:` in YAML mode. Do not load the card with
+  `extra_module_url`: it sometimes failed to register on a first load.
+- Create the first user through `/api/onboarding/users`, then drive headless
+  Chrome through its debugging port: put the login tokens in `localStorage`
+  (`hassTokens`), emulate `prefers-color-scheme`, click with real mouse
+  events and read `hass.states` back. `--virtual-time-budget` hangs on the
+  Home Assistant page.
+- Fake a history by posting states to `/api/states/<entity>` every few
+  seconds and giving the graph a tiny `hours` value.
 
 ## Judging visual changes
 

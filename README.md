@@ -42,10 +42,15 @@ theme: light
 
 In a panel view the card fills the screen, which suits a wall tablet.
 
+## Pixel controls for the rest of the dashboard
+
+The same file also brings pixel-art controls for your other entities: toggle, button, slider, gauge, value, mode keys, a thermostat, an alarm keypad and a graph. They work as cards, as rows of the entities card and as features of the tile card. **[See the controls.](docs/CONTROLS.md)**
+
+![Pixel controls](docs/controls.png)
+
 ## More
 
 - [All options](docs/OPTIONS.md): sizes, colours, fonts, clock and temperature, child cards, examples.
-- [Pixel controls](docs/CONTROLS.md): pixel toggle, button, slider, gauge, thermostat, alarm keypad and graph for the rest of your dashboard.
 - [Weather sources](docs/SOURCES.md): any weather integration, a plain sensor, or free Open-Meteo with no setup.
 - [Compatibility and known limits](docs/COMPATIBILITY.md): old tablets, animation tiers, what is still rough.
 - [Develop and test](docs/DEVELOP.md), and the [decisions](docs/adr/README.md) behind the card.
