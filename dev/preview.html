@@ -416,6 +416,15 @@
     let refusedColumns = false;
     try { document.createElement('pixel-weather-card').setConfig({ columns: 'two' }); } catch (e) { refusedColumns = true; }
     check('a bad "columns" is refused', refusedColumns);
+    const natural = document.createElement('pixel-weather-card');
+    natural.setConfig({ entity: 'weather.home', columns: [1, 1], cards: [{ type: 'mock', column: 1, fill: false }, { type: 'mock', column: 2 }] });
+    natural.hass = hass;
+    natural.style.cssText = 'position:fixed;left:-2000px;top:0;width:900px';
+    document.body.appendChild(natural);
+    await new Promise((r) => setTimeout(r, 300));
+    const lone = natural.shadowRoot.querySelectorAll('.column');
+    check('"fill: false" keeps a lone child at its natural height', lone.length === 2 && !lone[0].firstChild.classList.contains('fill') && lone[1].firstChild.classList.contains('fill'));
+    natural.remove();
     board.remove();
   } catch (e) {
     check('columns and overlay', false, String(e));

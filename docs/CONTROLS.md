@@ -160,6 +160,9 @@ An on/off entity on its own draws as blocks; `style: filled` suits it. `attribut
 
 ## Known limits
 
+- In a narrow tile, mode and preset keys shrink, then wrap on a second line. In a sections view a tile has a fixed number of rows: give it one more (`grid_options: { rows: 3 }`) when the keys wrap, or shorten the list with `options`.
+- The graph's plot is 72 px high at least and takes any extra height its card is given, for example `grid_options: { rows: 6 }` in a sections view.
+
 - Checked on Home Assistant 2026.2 in a desktop browser, with a mouse and with touch emulation: every control draws in dark and light, and a click or a tap does what it should, once, without opening the card underneath. Under a finger the keys, switches and sliders are at least 44 px high, and sliders and the graph leave vertical scrolling to the page. Not yet tried on a real phone, a wall tablet or an old WebView.
 - The alarm keypad follows the alarm: no keypad when it has no code, none to arm when arming needs no code, a "Code refused" notice when the code is wrong, and Disarm stays available while it is arming or pending.
 - The thermostat handles one target temperature; thermostats with a low and a high target show a dash.

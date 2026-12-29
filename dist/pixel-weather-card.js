@@ -34,7 +34,7 @@
 (() => {
 'use strict';
 
-const PWC_VERSION = '0.6.0';
+const PWC_VERSION = '0.6.1';
 const PWC_TAG = 'pixel-weather-card';
 const PWC_EDITOR_TAG = 'pixel-weather-card-editor';
 
@@ -1539,14 +1539,15 @@ class PixelWeatherCard extends HTMLElement {
       // "column" and "fill" are ours; the child card never sees them.
       const { column, fill, ...cardConfig } = conf;
       const wrap = document.createElement('div');
-      wrap.className = fill ? 'child fill' : 'child';
+      wrap.className = fill === true ? 'child fill' : 'child';
+      if (fill === false) wrap.dataset.natural = '';
       const el = make(cardConfig);
       wrap.appendChild(el);
       columns[clamp((Number(column) || 1) - 1, 0, columns.length - 1)].appendChild(wrap);
       this._children.push(el);
     });
-    // A child alone in its column takes the column's height.
-    if (inColumns) columns.forEach((column) => { if (column.children.length === 1) column.firstChild.classList.add('fill'); });
+    // A child alone in its column takes the column's height, unless it says "fill: false".
+    if (inColumns) columns.forEach((column) => { if (column.children.length === 1 && !('natural' in column.firstChild.dataset)) column.firstChild.classList.add('fill'); });
   }
 
   // ---------------------------------------------------------------- pet
@@ -2093,7 +2094,8 @@ const NOTCHED_CORNERS = 'polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px
 
 const CONTROL_STYLE = `
   :host { display: block; --pixel-ink: var(--primary-text-color, #f4ead6); --pixel-well: var(--secondary-background-color, #26221c); --pixel-lit: var(--primary-color, #cdb48a); }
-  ha-card { padding: 8px 16px; }
+  ha-card { padding: 8px 16px; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
+  :host { height: 100%; }
   .line { display: flex; align-items: center; min-height: 40px; cursor: pointer; }
   .icon { flex: 0 0 40px; display: flex; justify-content: center; color: var(--state-icon-color, currentColor); }
   .icon.on { color: var(--state-icon-active-color, var(--pixel-lit)); }
@@ -2101,7 +2103,7 @@ const CONTROL_STYLE = `
   .bare .name { margin-left: 0; }
   .wide { display: flex; align-items: center; height: var(--feature-height, 42px); }
   .wide > * { flex: 1 1 auto; }
-  .body { padding: 4px 0 8px; }
+  .body { padding: 4px 0 8px; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   .px { display: inline-block; vertical-align: middle; }
   button { font: inherit; color: inherit; margin: 0; }
   button:focus-visible, .bar:focus-visible { outline: 2px solid var(--pixel-lit); outline-offset: 2px; }
@@ -2127,8 +2129,13 @@ const CONTROL_STYLE = `
 
   .choices { display: flex; flex-wrap: wrap; margin: -2px; }
   .choices .key { flex: 1 1 auto; margin: 2px; }
-  .wide .choices { flex-wrap: nowrap; height: 100%; margin: 0; }
-  .wide .choices .key { margin: 0 2px; }
+  /* In a narrow tile the keys shrink, then wrap on more lines; they never
+     spill over the neighbouring card. */
+  .wide.wraps { height: auto; min-height: var(--feature-height, 42px); }
+  .wide .choices { margin: -2px; min-width: 0; }
+  .wide .choices .key { flex: 1 1 56px; min-width: 0; margin: 2px; height: calc(var(--feature-height, 42px) - 4px); }
+  .wide .choices .face { min-width: 0; padding: 0 6px; }
+  .wide .choices .face > span { overflow: hidden; text-overflow: ellipsis; }
 
   .bar { flex: 0 0 auto; display: flex; width: 96px; height: 18px; padding: 2px; box-sizing: border-box; background: var(--pixel-ink); -webkit-clip-path: ${NOTCHED_CORNERS}; clip-path: ${NOTCHED_CORNERS}; }
   .wide .bar { width: 100%; height: 100%; }
@@ -2161,7 +2168,9 @@ const CONTROL_STYLE = `
 
   .graph .top { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 6px; }
   .graph .range { color: var(--secondary-text-color, #b9ab93); font-size: 12px; }
-  .plot { display: flex; align-items: flex-end; height: 72px; border-bottom: 2px solid var(--pixel-ink); }
+  /* The plot takes whatever height the card is given beyond its 72 px. */
+  .graph { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .plot { flex: 1 1 72px; min-height: 72px; display: flex; align-items: flex-end; border-bottom: 2px solid var(--pixel-ink); }
   .col { position: relative; flex: 1 1 0; box-sizing: border-box; border-top: 3px solid var(--pixel-lit); }
   .col.empty { border-top-color: transparent; }
   .plot { position: relative; cursor: pointer; touch-action: pan-y; }
@@ -2198,7 +2207,7 @@ const CONTROL_STYLE = `
 const CONTROL_FRAME = {
   card: (control) => `<ha-card><div class="line"><span class="icon"></span><span class="name"></span>${control}</div></ha-card>`,
   row: (control) => `<div class="line"><span class="icon"></span><span class="name"></span>${control}</div>`,
-  feature: (control) => `<div class="wide">${control}</div>`,
+  feature: (control) => `<div class="wide${control.indexOf('class="choices"') >= 0 ? ' wraps' : ''}">${control}</div>`,
   panel: (control) => `<ha-card><div class="line"><span class="icon"></span><span class="name"></span></div><div class="body">${control}</div></ha-card>`,
 };
 
@@ -2392,7 +2401,7 @@ const drawChoices = (box, hass, stateObj, of, only) => {
   const signature = `${options.join('|')}#${current}`;
   if (box.dataset.signature === signature) return;
   box.dataset.signature = signature;
-  box.innerHTML = options.map((option) => keyHtml(esc(kind.word(hass, stateObj, option)), `data-option="${esc(option)}" aria-pressed="${option === current}"`)).join('');
+  box.innerHTML = options.map((option) => keyHtml(`<span>${esc(kind.word(hass, stateObj, option))}</span>`, `data-option="${esc(option)}" aria-pressed="${option === current}"`)).join('');
   box.querySelectorAll('.key').forEach((key) => key.classList.toggle('on', key.dataset.option === current));
 };
 // `of` is read at each tap, since a control is wired before it is configured.

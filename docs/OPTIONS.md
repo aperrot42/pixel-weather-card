@@ -129,7 +129,7 @@ cards:
     entity: climate.living_room
 ```
 
-Each child names its column with `column:` (1 by default). A child alone in its column, or marked `fill: true`, is at least as tall as the column and scrolls inside its own box when its content is taller. In a panel view the columns fill the screen and each scrolls by itself, so the page never scrolls. A child is laid out as in a masonry view: its natural height, the full width of its column (a tile is one row high). `column` and `fill` are removed before the child card sees its configuration.
+Each child names its column with `column:` (1 by default). A child alone in its column, or marked `fill: true`, is at least as tall as the column (`fill: false` keeps a lone child at its natural height) and scrolls inside its own box when its content is taller. In a panel view the columns fill the screen and each scrolls by itself, so the page never scrolls. A child is laid out as in a masonry view: its natural height, the full width of its column (a tile is one row high). `column` and `fill` are removed before the child card sees its configuration.
 
 ### In a sections view
 
@@ -153,7 +153,7 @@ Theme variables read from Home Assistant: `--ha-card-border-radius`, `--ha-card-
 
 1. Copy `dist/pixel-weather-card.js` into your Home Assistant `config/www/` folder.
 2. Settings, Dashboards, menu (three dots), **Resources**, **Add resource**:
-   - URL: `/local/pixel-weather-card.js?v=0.6.0`
+   - URL: `/local/pixel-weather-card.js?v=0.6.1`
    - Type: **JavaScript module**
 3. Reload the browser. After each update, change the `?v=` number so browsers fetch the new file.
 
@@ -162,6 +162,6 @@ YAML mode instead:
 ```yaml
 lovelace:
   resources:
-    - url: /local/pixel-weather-card.js?v=0.6.0
+    - url: /local/pixel-weather-card.js?v=0.6.1
       type: module
 ```
