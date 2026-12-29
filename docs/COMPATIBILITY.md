@@ -20,6 +20,7 @@ Old WebViews and panel views: some old WebViews do not know the `dvh` unit Home 
 
 ## Known limits
 
+- **`columns:`** for `cards:` was checked on Home Assistant 2026.2 at 1280 x 800 in a panel view: two thirds and one third, nothing scrolls as a whole, a long list scrolls inside its column. Not yet on a real tablet.
 - **`cards:` is experimental.** It uses Home Assistant's own card helpers (`window.loadCardHelpers`), the usual way for a card to hold other cards. It has been checked on Home Assistant 2026.2 in a desktop browser with a thermostat and an entities card (they draw, and a tap on a switch works), not with every card type, so expect rough edges (card-specific sizing, cards that rely on their parent's layout). If the helpers are missing, the card shows a short note instead of the child cards.
 - **The visual editor** is built on Home Assistant's `ha-form`. It has been seen to draw on Home Assistant 2026.2, "More options" included; older versions are untested.
 - **The light theme, the cat, the pet colours and the built-in Open-Meteo source are new in 0.2.0.** The light theme has been seen on Home Assistant 2026.2 in a desktop browser; none of them has been tried on an old WebView yet.

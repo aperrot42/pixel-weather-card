@@ -40,7 +40,7 @@ pet_color: grey
 theme: light
 ```
 
-In a panel view the card fills the screen, which suits a wall tablet.
+In a panel view the card fills the screen, which suits a wall tablet. With `columns: [2, 1]` your own cards sit in columns over the sky ([example](docs/OPTIONS.md#a-board-in-columns-over-the-weather)).
 
 ## Pixel controls for the rest of the dashboard
 

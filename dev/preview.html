@@ -320,11 +320,11 @@
     check('pixel toggle card refuses a config without entity', refused);
     check('the toggle is listed for the card and feature pickers', window.customCards.some((c) => c.type === 'pixel-toggle-card') && window.customCardFeatures.some((f) => f.type === 'pixel-toggle-feature' && f.isSupported(toggleHass, { entity_id: 'light.lamp' }) && !f.isSupported(toggleHass, { entity_id: 'sensor.x' })));
     const more = { ...toggleHass.states,
-      'climate.room': { entity_id: 'climate.room', state: 'heat', attributes: { hvac_modes: ['off', 'heat'], temperature: 20, current_temperature: 19.5, target_temp_step: 0.5, min_temp: 7, max_temp: 30 } },
+      'climate.room': { entity_id: 'climate.room', state: 'heat', attributes: { hvac_modes: ['off', 'heat'], preset_modes: ['eco', 'comfort'], preset_mode: 'eco', temperature: 20, current_temperature: 19.5, target_temp_step: 0.5, min_temp: 7, max_temp: 30 } },
       'sensor.temp': { entity_id: 'sensor.temp', state: '15.6', attributes: { unit_of_measurement: '\u00b0C' } },
       'number.level': { entity_id: 'number.level', state: '50', attributes: { min: 0, max: 100, step: 1 } },
       'scene.movie': { entity_id: 'scene.movie', state: 'x', attributes: {} },
-      'alarm_control_panel.home': { entity_id: 'alarm_control_panel.home', state: 'disarmed', attributes: { code_format: 'number' } } };
+      'alarm_control_panel.home': { entity_id: 'alarm_control_panel.home', state: 'disarmed', attributes: { code_format: 'number', supported_features: 7 } } };
     toggleHass.states = more;
     toggleHass.callWS = () => Promise.resolve({ 'sensor.temp': [{ s: '10', lu: Date.now() / 1000 - 3600 }, { s: '20', lu: Date.now() / 1000 - 60 }] });
     const last = () => calls[calls.length - 1];
@@ -333,6 +333,11 @@
     check('thermostat plus raises the target by one step', last()[1] === 'set_temperature' && last()[2].temperature === 20.5, JSON.stringify(last()));
     thermo.shadowRoot.querySelector('[data-option="off"]').click();
     check('thermostat mode key sets the mode', last()[1] === 'set_hvac_mode' && last()[2].hvac_mode === 'off' && thermo.shadowRoot.querySelector('[data-option="heat"]').classList.contains('on'));
+    thermo.shadowRoot.querySelector('.presets [data-option="comfort"]').click();
+    check('thermostat preset key sets the preset', last()[1] === 'set_preset_mode' && last()[2].preset_mode === 'comfort' && thermo.shadowRoot.querySelector('.presets [data-option="eco"]').classList.contains('on'), JSON.stringify(last()));
+    const presets = make('pixel-choice-feature', { type: 'custom:pixel-choice-feature', of: 'presets' }, { entity_id: 'climate.room' });
+    check('choice can show presets instead of modes', presets.shadowRoot.querySelectorAll('[data-option]').length === 2 && !!presets.shadowRoot.querySelector('[data-option="eco"]'));
+    presets.remove();
     const value = make('pixel-value-card', { entity: 'sensor.temp' });
     check('value is drawn in pixel numerals', !!value.shadowRoot.querySelector('.value svg.px'));
     const gauge = make('pixel-gauge-row', { entity: 'number.level' });
@@ -345,8 +350,13 @@
     check('button turns the scene on', last()[0] === 'scene' && last()[1] === 'turn_on' && scene.shadowRoot.querySelector('.face').textContent === 'Go');
     const alarm = make('pixel-alarm-card', { entity: 'alarm_control_panel.home' });
     ['1', '2'].forEach((d) => alarm.shadowRoot.querySelector(`[data-digit="${d}"]`).click());
-    alarm.shadowRoot.querySelector('[data-service="alarm_arm_away"]').click();
+    alarm.shadowRoot.querySelector('[data-action="arm_away"]').click();
     check('alarm sends the typed code and clears it', last()[1] === 'alarm_arm_away' && last()[2].code === '12' && alarm.shadowRoot.querySelectorAll('.dot').length === 0, JSON.stringify(last()));
+    alarm.shadowRoot.querySelector('[data-action="arm_night"]').click();
+    check('alarm offers night mode when the alarm has it', last()[1] === 'alarm_arm_night' && alarm.shadowRoot.querySelectorAll('[data-action]').length === 3);
+    const narrowed = make('pixel-alarm-card', { entity: 'alarm_control_panel.home', states: ['arm_night'] });
+    check('alarm "states" narrows the arming modes', narrowed.shadowRoot.querySelectorAll('[data-action]').length === 1);
+    narrowed.remove();
     const graph = make('pixel-graph-card', { entity: 'sensor.temp' });
     await new Promise((r) => setTimeout(r, 50));
     check('graph draws one column per slice of time', graph.shadowRoot.querySelectorAll('.col').length === 48 && graph.shadowRoot.querySelectorAll('.col:not(.empty)').length >= 1);
@@ -371,11 +381,44 @@
     thermo.shadowRoot.querySelector('[data-step="1"]').click();
     check('a tap on a key does not open the details', opened === null);
     cycleGraph.remove();
+    const picked = make('pixel-choice-feature', { type: 'custom:pixel-choice-feature', of: 'presets', options: ['comfort', 'frost'] }, { entity_id: 'climate.room' });
+    check('choice "options" picks and orders the keys', picked.shadowRoot.querySelectorAll('[data-option]').length === 1 && !!picked.shadowRoot.querySelector('[data-option="comfort"]'));
+    const presetsOnly = make('pixel-thermostat-card', { entity: 'climate.room', hvac_modes: [], preset_modes: ['comfort', 'eco'] });
+    check('thermostat lists hide the modes and order the presets', presetsOnly.shadowRoot.querySelector('.modes').style.display === 'none' && presetsOnly.shadowRoot.querySelector('.presets [data-option]').dataset.option === 'comfort');
+    toggleHass.states = { ...toggleHass.states, 'alarm_control_panel.free': { entity_id: 'alarm_control_panel.free', state: 'disarmed', attributes: { code_format: 'number', code_arm_required: false, supported_features: 6 } } };
+    const freeArm = make('pixel-alarm-card', { entity: 'alarm_control_panel.free' });
+    check('alarm hides the keypad when arming needs no code', freeArm.shadowRoot.querySelector('.pad').style.display === 'none' && freeArm.shadowRoot.querySelectorAll('[data-action]').length === 2);
+    toggleHass.callWS = () => Promise.resolve({ 'climate.room': [{ s: 'heat', a: { current_temperature: 18, temperature: 21, hvac_action: 'heating' }, lu: Date.now() / 1000 - 3600 }] });
+    const lined = make('pixel-graph-card', { entity: 'climate.room', cycle_color: 'var(--info-color)' });
+    await new Promise((r) => setTimeout(r, 50));
+    check('a thermostat graph adds its setpoint as a dashed line, and colours take theme variables', lined.shadowRoot.querySelectorAll('.extra0 b').length === 48 && lined.shadowRoot.querySelectorAll('.extra0 i').length > 0 && lined.style.getPropertyValue('--pixel-cycle-color') === 'var(--info-color)');
+    const iconed = make('pixel-toggle-card', { entity: 'light.lamp', icon: 'mdi:sofa' });
+    [picked, presetsOnly, freeArm, lined, iconed].forEach((el) => el.remove());
     check('nine controls are offered as cards, six as tile features', window.customCards.filter((c) => /^pixel-.*-card$/.test(c.type) && c.type !== 'pixel-weather-card').length === 9 && window.customCardFeatures.length === 6);
     [thermo, value, gauge, slider, scene, alarm, graph].forEach((el) => el.remove());
     [asCard, asRow, asFeature, missing].forEach((el) => el.remove());
   } catch (e) {
     check('pixel toggle', false, String(e));
+  }
+
+  // 6c. Columns, overlay position, second figure.
+  try {
+    const board = document.createElement('pixel-weather-card');
+    board.setConfig({ entity: 'weather.home', columns: [2, 1], overlay_position: 'top-right', second_temperature_entity: 'sensor.outdoor_temperature', cards: [{ type: 'mock', column: 1 }, { type: 'mock', column: 2 }, { type: 'mock', column: 2 }] });
+    board.hass = hass;
+    board.style.cssText = 'position:fixed;left:-2000px;top:0;width:900px';
+    document.body.appendChild(board);
+    await new Promise((r) => setTimeout(r, 300));
+    const cols = board.shadowRoot.querySelectorAll('.column');
+    const widths = Array.from(cols).map((c) => c.getBoundingClientRect().width);
+    check('"columns: [2, 1]" gives two columns, the first twice as wide', cols.length === 2 && Math.abs(widths[0] / widths[1] - 2) < 0.1 && cols[0].children.length === 1 && cols[1].children.length === 2 && cols[0].firstChild.classList.contains('fill'), widths.join(' / '));
+    check('overlay position and second figure are applied', board.getAttribute('overlay') === 'top-right' && (!hass.states['sensor.outdoor_temperature'] || !!board.shadowRoot.querySelector('.temp.second')));
+    let refusedColumns = false;
+    try { document.createElement('pixel-weather-card').setConfig({ columns: 'two' }); } catch (e) { refusedColumns = true; }
+    check('a bad "columns" is refused', refusedColumns);
+    board.remove();
+  } catch (e) {
+    check('columns and overlay', false, String(e));
   }
 
   // 6b. Sources, pets and themes, on cards kept off screen.

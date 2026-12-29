@@ -17,3 +17,4 @@ record that replaces the old one, not by editing history.
 | [0009](0009-companion-theme.md) | A companion theme, in its own repository | Accepted |
 | [0010](0010-embedded-pixel-font.md) | A pixel font embedded in the card, offered to the whole page | Accepted |
 | [0011](0011-pixel-controls.md) | Pixel controls that plug into Home Assistant's own cards | Accepted |
+| [0012](0012-first-real-install.md) | What the first real install asked for | Accepted |

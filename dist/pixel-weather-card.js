@@ -34,7 +34,7 @@
 (() => {
 'use strict';
 
-const PWC_VERSION = '0.5.0';
+const PWC_VERSION = '0.6.0';
 const PWC_TAG = 'pixel-weather-card';
 const PWC_EDITOR_TAG = 'pixel-weather-card-editor';
 
@@ -59,7 +59,7 @@ const luminance = (rgb) => {
 };
 const cssColor = (v) => {
   const s = String(v === undefined || v === null ? '' : v).trim();
-  return /^(#[0-9a-f]{3,8}|[a-z]{3,20}|(rgb|hsl)a?\([0-9.,%\s/]+\))$/i.test(s) ? s : null;
+  return /^(#[0-9a-f]{3,8}|[a-z]{3,20}|(rgb|hsl)a?\([0-9.,%\s/]+\)|var\(--[a-z0-9_-]+(\s*,\s*[#a-z0-9.,%\s/()-]+)?\))$/i.test(s) ? s : null;
 };
 // A small deterministic random, so that shapes stay in place between redraws.
 const rnd = (i) => {
@@ -1039,12 +1039,15 @@ const DEFAULT_CONFIG = {
   pet_size: 'normal', pet_color: 'default', theme: 'auto', font: 'default', text_size: 'normal',
   weather_strength: 'normal', performance: 'auto',
 };
+const OVERLAY_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const validateConfig = (config) => {
   const fail = (message) => { throw new Error(`pixel-weather-card: ${message}`); };
   if (!config || typeof config !== 'object') fail('invalid configuration');
   if (config.source !== undefined && config.source !== 'entity' && config.source !== 'open-meteo') fail('"source" must be entity or open-meteo');
   if (config.entity !== undefined && (typeof config.entity !== 'string' || config.entity.indexOf('.') < 1)) fail('"entity" must be an entity id, for example weather.home');
   if (config.cards !== undefined && !Array.isArray(config.cards)) fail('"cards" must be a list of card configurations');
+  if (config.columns !== undefined && !(Array.isArray(config.columns) && config.columns.every((weight) => Number(weight) > 0))) fail('"columns" must be a list of widths, for example [2, 1]');
+  if (config.overlay_position !== undefined && OVERLAY_POSITIONS.indexOf(config.overlay_position) < 0) fail(`"overlay_position" must be one of ${OVERLAY_POSITIONS.join(', ')}`);
   if (config.condition_map !== undefined && (!config.condition_map || typeof config.condition_map !== 'object' || Array.isArray(config.condition_map))) fail('"condition_map" must map states to conditions');
 };
 
@@ -1361,11 +1364,12 @@ class PixelWeatherCard extends HTMLElement {
     return S.cond[key] || key;
   }
 
-  _temperature(reading) {
+  // The source's temperature, or a sensor's when one is named.
+  _temperature(reading, sensorId) {
     const c = this._config;
     let v = null;
     let unit = '';
-    const s = this._st(c.temperature_entity);
+    const s = this._st(sensorId || c.temperature_entity);
     if (s && !KO.has(s.state)) {
       v = num(s.state);
       unit = (s.attributes && s.attributes.unit_of_measurement) || '';
@@ -1462,20 +1466,23 @@ class PixelWeatherCard extends HTMLElement {
     const clock = c.show_clock !== false ? this._clockText() : null;
     const word = c.show_condition !== false ? this._condWord(wx) : '';
     const temp = c.show_temperature !== false ? this._temperature(wx.reading) : null;
+    const second = c.show_temperature !== false && c.second_temperature_entity ? this._temperature(NO_READING, c.second_temperature_entity) : null;
+    const position = c.overlay_position && c.overlay_position !== 'top-left' ? c.overlay_position : '';
+    if (position) this.setAttribute('overlay', position); else this.removeAttribute('overlay');
     // Pixel size of the numerals grows with the card (2 to 6 screen px).
     const px = clamp(clamp(Math.round(L.H / 90), 2, 6) + (TEXT_SIZE_STEP[c.text_size] || 0), 2, 8);
     const pixelWord = c.font === 'pixel' && word ? pixelCapitals(word) : null;
-    const key = `${clock && clock.main}|${clock && clock.suffix}|${word}|${temp}|${px}|${pixelWord !== null}`;
+    const key = `${clock && clock.main}|${clock && clock.suffix}|${word}|${temp}|${second}|${px}|${pixelWord !== null}`;
     if (key === this._ovKey) return;
     this._ovKey = key;
-    if (!clock && !word && !temp) { ov.innerHTML = ''; ov.style.display = 'none'; return; }
+    if (!clock && !word && !temp && !second) { ov.innerHTML = ''; ov.style.display = 'none'; return; }
     ov.style.display = '';
     const tpx = Math.max(2, px - 1);
     let wordHtml = '';
     if (pixelWord !== null) wordHtml = `<span class="cond">${pixText(pixelWord, Math.max(2, Math.round(px / 2)))}</span>`;
     else if (word) wordHtml = `<span class="cond" style="font-size:${clamp(Math.round(px * 3.6), 12, c.text_size === 'large' ? 30 : 22)}px">${esc(word)}</span>`;
     ov.innerHTML = `${clock ? `<div class="clock">${pixText(clock.main, px)}${clock.suffix ? pixText(clock.suffix, Math.max(1, Math.round(px / 2)), 'ampm') : ''}</div>` : ''}
-      ${temp || word ? `<div class="line">${temp ? `<span class="temp">${pixText(temp, tpx)}</span>` : ''}${wordHtml}</div>` : ''}`;
+      ${temp || second || word ? `<div class="line">${temp ? `<span class="temp">${pixText(temp, tpx)}</span>` : ''}${second ? `<span class="temp second">${pixText(second, Math.max(2, tpx - 1))}</span>` : ''}${wordHtml}</div>` : ''}`;
   }
 
   // -------------------------------------------------------------- cards
@@ -1502,6 +1509,19 @@ class PixelWeatherCard extends HTMLElement {
       holder.innerHTML = `<div class="note">${esc(tr(this._hass).nocards)}</div>`;
       return;
     }
+    // With "columns: [2, 1]" the children sit side by side in columns of
+    // those relative widths; a child names its column with "column: 2".
+    const weights = (this._config.columns || []).map(Number);
+    const inColumns = weights.length > 1;
+    holder.classList.toggle('columns', inColumns);
+    const columns = inColumns ? weights.map((weight) => {
+      const column = document.createElement('div');
+      column.className = 'column';
+      column.style.webkitBoxFlex = String(weight);
+      column.style.flex = `${weight} 1 0`;
+      holder.appendChild(column);
+      return column;
+    }) : [holder];
     const make = (conf) => {
       const el = helpers.createCardElement(conf);
       if (this._hass) el.hass = this._hass;
@@ -1516,13 +1536,17 @@ class PixelWeatherCard extends HTMLElement {
       return el;
     };
     list.forEach((conf) => {
+      // "column" and "fill" are ours; the child card never sees them.
+      const { column, fill, ...cardConfig } = conf;
       const wrap = document.createElement('div');
-      wrap.className = 'child';
-      const el = make(conf);
+      wrap.className = fill ? 'child fill' : 'child';
+      const el = make(cardConfig);
       wrap.appendChild(el);
-      holder.appendChild(wrap);
+      columns[clamp((Number(column) || 1) - 1, 0, columns.length - 1)].appendChild(wrap);
       this._children.push(el);
     });
+    // A child alone in its column takes the column's height.
+    if (inColumns) columns.forEach((column) => { if (column.children.length === 1) column.firstChild.classList.add('fill'); });
   }
 
   // ---------------------------------------------------------------- pet
@@ -1554,7 +1578,7 @@ class PixelWeatherCard extends HTMLElement {
     const kind = petKind(c);
     if (kind === 'none') { noPet(); return; }
     const states = PETS[kind].states;
-    const px = petPixel(c);
+    let px = petPixel(c);
     const withOutline = look.mode === 'light';
     const sizeOf = (frames) => ({
       w: (frames[0][0].length + (withOutline ? 2 : 0)) * px,
@@ -1573,7 +1597,14 @@ class PixelWeatherCard extends HTMLElement {
     // It lives on a thin sand band along the bottom edge.
     const band = L.lh - 8;
     const zone = { from: 10, to: L.lw - 10 };
-    if (zone.to - zone.from < size.w + 4 || band < size.h + 10) { noPet(); return; }
+    // A pet too big for the card is drawn one size smaller rather than dropped.
+    const fits = () => zone.to - zone.from >= size.w + 4 && band >= size.h + 10;
+    const smaller = Object.keys(PET_PIXEL).map((name) => PET_PIXEL[name]).filter((pixel) => pixel < px).sort((a, b) => b - a);
+    while (!fits() && smaller.length) {
+      px = smaller.shift();
+      size = sizeOf(frames);
+    }
+    if (!fits()) { noPet(); return; }
     const lo = zone.from;
     const hi = zone.to - size.w;
     if (d.x === null || d.x < lo || d.x > hi) d.x = Math.round(lo + (hi - lo) * (0.55 + 0.35 * rnd(d.n + 7)));
@@ -1676,9 +1707,27 @@ const STYLE = `
   .line { display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center; margin-top: 8px; }
   .temp { color: var(--pixel-weather-text-color, var(--pwc-text, #f4ead6)); margin-right: 10px; }
   .cond { color: var(--pixel-weather-secondary-text-color, var(--pwc-secondary-text, #b9ab93)); line-height: 1.2; font-family: var(--pwc-font, inherit); }
-  .cards { padding: 8px; pointer-events: none; }
+  .cards { padding: 8px; pointer-events: none; box-sizing: border-box; }
   .child { pointer-events: auto; }
   .child + .child { margin-top: 8px; }
+  .cards.columns { display: -webkit-box; display: flex; -webkit-box-align: stretch; align-items: stretch; }
+  .column { min-width: 0; display: -webkit-box; display: flex; -webkit-box-orient: vertical; flex-direction: column; pointer-events: none; }
+  .column + .column { margin-left: 8px; }
+  /* A filling child is at least as tall as its column; when its content is
+     taller, it scrolls inside its own box. */
+  .child.fill { -webkit-box-flex: 1; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: -webkit-box; display: flex; -webkit-box-orient: vertical; flex-direction: column; }
+  .child.fill > * { -webkit-box-flex: 1; flex: 1 0 auto; }
+  /* In a panel view the cards share the screen's height and scroll by
+     themselves, column by column, so the page never scrolls. */
+  :host([panel]) .fg { height: 100%; display: -webkit-box; display: flex; -webkit-box-orient: vertical; flex-direction: column; }
+  :host([panel]) .cards { -webkit-box-flex: 1; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  :host([panel]) .cards.columns { overflow: hidden; }
+  :host([panel]) .column { overflow-y: auto; }
+  /* Overlay elsewhere than the top left corner. */
+  :host([overlay$="right"]) .ov { -webkit-box-align: end; align-items: flex-end; }
+  :host([overlay^="bottom"]) .fg { height: 100%; }
+  :host([overlay^="bottom"]) .ov { position: absolute; left: 0; right: 0; bottom: 0; padding-bottom: 12px; }
+  .temp.second { color: var(--pixel-weather-secondary-text-color, var(--pwc-secondary-text, #b9ab93)); }
   .note { pointer-events: auto; color: var(--pixel-weather-text-color, var(--pwc-text, #f4ead6)); background: var(--pwc-ground, #1b1814); padding: 8px; font-size: 14px; }
 
   /* ---- weather scene (behind everything, never touchable) ---- */
@@ -2048,7 +2097,7 @@ const CONTROL_STYLE = `
   .line { display: flex; align-items: center; min-height: 40px; cursor: pointer; }
   .icon { flex: 0 0 40px; display: flex; justify-content: center; color: var(--state-icon-color, currentColor); }
   .icon.on { color: var(--state-icon-active-color, var(--pixel-lit)); }
-  .name { flex: 1 1 auto; min-width: 0; margin: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { flex: 1 1 auto; min-width: 0; margin: 0 16px; overflow: hidden; line-height: 1.2; max-height: 2.4em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .bare .name { margin-left: 0; }
   .wide { display: flex; align-items: center; height: var(--feature-height, 42px); }
   .wide > * { flex: 1 1 auto; }
@@ -2086,7 +2135,7 @@ const CONTROL_STYLE = `
   .seg { flex: 1 1 0; margin-right: 2px; background: var(--pixel-well); }
   .seg:last-child { margin-right: 0; }
   .seg.on { background: var(--feature-color, var(--pixel-lit)); }
-  .bar[role="slider"] { cursor: pointer; touch-action: none; }
+  .bar[role="slider"] { cursor: pointer; touch-action: pan-y; }
   .gauge { flex: 0 0 auto; display: flex; align-items: center; }
   .gauge .value { margin-left: 8px; }
   .wide .gauge, .body .gauge { flex: 1 1 auto; height: 100%; }
@@ -2099,6 +2148,7 @@ const CONTROL_STYLE = `
   .thermo .target { display: flex; align-items: center; margin: 8px 0 12px; }
   .thermo .set { min-width: 96px; display: flex; justify-content: center; }
   .thermo .choices { align-self: stretch; }
+  .thermo .presets { margin-top: 6px; }
 
   .alarm { display: flex; flex-direction: column; align-items: center; }
   .alarm .state { margin-bottom: 8px; color: var(--secondary-text-color, #b9ab93); }
@@ -2114,7 +2164,7 @@ const CONTROL_STYLE = `
   .plot { display: flex; align-items: flex-end; height: 72px; border-bottom: 2px solid var(--pixel-ink); }
   .col { position: relative; flex: 1 1 0; box-sizing: border-box; border-top: 3px solid var(--pixel-lit); }
   .col.empty { border-top-color: transparent; }
-  .plot { cursor: pointer; touch-action: pan-y; }
+  .plot { position: relative; cursor: pointer; touch-action: pan-y; }
   .col.pointed { border-top-color: var(--pixel-ink); }
   .col.pointed .join { background: var(--pixel-ink); }
   .plot.stripes .col:not(.empty) { background-image: repeating-linear-gradient(0deg, var(--pixel-lit) 0, var(--pixel-lit) 1px, transparent 1px, transparent 3px); }
@@ -2127,6 +2177,21 @@ const CONTROL_STYLE = `
   .plot.cycled .col:not(.running) { background: none; }
   .plot.cycled .col.running { background-image: repeating-linear-gradient(0deg, var(--pixel-cycle) 0, var(--pixel-cycle) 1px, transparent 1px, transparent 3px); }
   .plot.cycled.filled .col.running { background: var(--pixel-cycle); }
+  .notice { min-height: 1.2em; color: var(--error-color, #e07a5f); }
+  .extra { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; pointer-events: none; }
+  .extra b { flex: 1 1 0; position: relative; }
+  .extra i { position: absolute; left: 0; right: 0; height: 2px; margin-bottom: -2px; background: var(--pixel-ink); }
+  .extra0 b:nth-child(even) i { display: none; }
+  .extra1 i { background: var(--secondary-text-color, #b9ab93); }
+  /* Under a finger: keys and bars tall enough to hit. */
+  @media (pointer: coarse) {
+    .face, .alarm .pad .face { min-width: 44px; min-height: 44px; }
+    .switch { width: 66px; height: 44px; }
+    .bar[role="slider"] { height: 44px; }
+    .wide { min-height: 44px; }
+    .alarm .pad { width: 204px; }
+    .alarm .pad .key { flex-basis: 64px; }
+  }
   @media (prefers-reduced-motion: reduce) { .knob { transition: none; } }
 `;
 
@@ -2196,7 +2261,7 @@ class PixelControl extends HTMLElement {
   }
 
   getGridOptions() {
-    return { columns: 6, rows: this.constructor.rows || 1, min_columns: 3 };
+    return { columns: this.constructor.columns || 6, rows: this.constructor.rows || 1, min_columns: 3 };
   }
 
   _entityId() {
@@ -2204,7 +2269,7 @@ class PixelControl extends HTMLElement {
   }
 
   _call(domain, service, data) {
-    this._hass.callService(domain, service, { entity_id: this._entityId(), ...(data || {}) });
+    return this._hass.callService(domain, service, { entity_id: this._entityId(), ...(data || {}) });
   }
 
   _build() {
@@ -2236,6 +2301,7 @@ class PixelControl extends HTMLElement {
     if (icon) {
       icon.hass = this._hass;
       icon.stateObj = stateObj;
+      icon.icon = this._config.icon || undefined;
     }
     this._update(stateObj, !stateObj || stateObj.state === 'unavailable');
   }
@@ -2305,41 +2371,51 @@ class PixelValue extends PixelControl {
   }
 }
 
-// --- choice: one key per mode or option
+// --- choice: one key per mode, preset or option
+const attributeWord = (attribute) => (hass, stateObj, value) => (hass.formatEntityAttributeValue ? hass.formatEntityAttributeValue(stateObj, attribute, value) : value);
+const optionChoice = (domain) => ({ options: (s) => s.attributes.options, current: (s) => s.state, service: [domain, 'select_option', 'option'], word: stateWord });
 const CHOICE_KIND = {
-  climate: { options: (s) => s.attributes.hvac_modes, service: ['climate', 'set_hvac_mode', 'hvac_mode'] },
-  select: { options: (s) => s.attributes.options, service: ['select', 'select_option', 'option'] },
-  input_select: { options: (s) => s.attributes.options, service: ['input_select', 'select_option', 'option'] },
+  climate: { options: (s) => s.attributes.hvac_modes, current: (s) => s.state, service: ['climate', 'set_hvac_mode', 'hvac_mode'], word: stateWord },
+  climate_presets: { options: (s) => s.attributes.preset_modes, current: (s) => s.attributes.preset_mode, service: ['climate', 'set_preset_mode', 'preset_mode'], word: attributeWord('preset_mode') },
+  select: optionChoice('select'),
+  input_select: optionChoice('input_select'),
 };
-const drawChoices = (box, hass, stateObj) => {
-  const kind = stateObj && CHOICE_KIND[domainOf(stateObj.entity_id)];
-  const options = (kind && kind.options(stateObj)) || [];
-  const signature = `${options.join('|')}#${stateObj ? stateObj.state : ''}`;
+// `of` is "modes" (the default) or "presets"; only a thermostat has both.
+const choiceKind = (entityId, of) => CHOICE_KIND[domainOf(entityId) === 'climate' && of === 'presets' ? 'climate_presets' : domainOf(entityId)];
+// `only`, when given, picks and orders the keys; an empty list hides them all.
+const drawChoices = (box, hass, stateObj, of, only) => {
+  const kind = stateObj && choiceKind(stateObj.entity_id, of);
+  const offered = (kind && kind.options(stateObj)) || [];
+  const options = Array.isArray(only) ? only.filter((option) => offered.indexOf(option) >= 0) : offered;
+  const current = kind ? kind.current(stateObj) : '';
+  box.style.display = options.length ? '' : 'none';
+  const signature = `${options.join('|')}#${current}`;
   if (box.dataset.signature === signature) return;
   box.dataset.signature = signature;
-  box.innerHTML = options.map((option) => keyHtml(esc(stateWord(hass, stateObj, option)), `data-option="${esc(option)}" aria-pressed="${option === stateObj.state}"`)).join('');
-  box.querySelectorAll('.key').forEach((key) => key.classList.toggle('on', key.dataset.option === stateObj.state));
+  box.innerHTML = options.map((option) => keyHtml(esc(kind.word(hass, stateObj, option)), `data-option="${esc(option)}" aria-pressed="${option === current}"`)).join('');
+  box.querySelectorAll('.key').forEach((key) => key.classList.toggle('on', key.dataset.option === current));
 };
-const wireChoices = (box, control) => {
+// `of` is read at each tap, since a control is wired before it is configured.
+const wireChoices = (box, control, of) => {
   box.addEventListener('click', (ev) => {
     const key = ev.target.closest('[data-option]');
-    const kind = CHOICE_KIND[domainOf(control._entityId())];
+    const kind = choiceKind(control._entityId(), of());
     if (key && kind) control._call(kind.service[0], kind.service[1], { [kind.service[2]]: key.dataset.option });
   });
 };
 
 class PixelChoice extends PixelControl {
-  static get domains() { return Object.keys(CHOICE_KIND); }
-  static get frame() { return this.layout === 'feature' ? 'feature' : this.layout === 'row' ? 'row' : 'panel'; }
+  static get domains() { return ['climate', 'select', 'input_select']; }
+  static get frame() { return this.layout === 'card' ? 'panel' : this.layout; }
   static get rows() { return 2; }
   static get markup() { return '<div class="choices"></div>'; }
 
   _wire(root) {
-    wireChoices(root.querySelector('.choices'), this);
+    wireChoices(root.querySelector('.choices'), this, () => this._config.of);
   }
 
   _update(stateObj) {
-    drawChoices(this.shadowRoot.querySelector('.choices'), this._hass, stateObj);
+    drawChoices(this.shadowRoot.querySelector('.choices'), this._hass, stateObj, this._config.of, this._config.options);
   }
 }
 
@@ -2460,15 +2536,16 @@ class PixelSlider extends PixelControl {
 class PixelThermostat extends PixelControl {
   static get domains() { return ['climate']; }
   static get frame() { return 'panel'; }
-  static get rows() { return 5; }
+  static get rows() { return 6; }
   static get markup() {
     return `<div class="thermo"><div class="now value"></div><div class="action"></div>
       <div class="target">${keyHtml(pixText('-', 3), 'data-step="-1"')}<span class="set value"></span>${keyHtml(pixText('+', 3), 'data-step="1"')}</div>
-      <div class="choices"></div></div>`;
+      <div class="choices modes"></div><div class="choices presets"></div></div>`;
   }
 
   _wire(root) {
-    wireChoices(root.querySelector('.choices'), this);
+    wireChoices(root.querySelector('.modes'), this, () => 'modes');
+    wireChoices(root.querySelector('.presets'), this, () => 'presets');
     root.querySelector('.target').addEventListener('click', (ev) => {
       const key = ev.target.closest('[data-step]');
       const stateObj = this._hass.states[this._entityId()];
@@ -2493,15 +2570,33 @@ class PixelThermostat extends PixelControl {
       key.disabled = unavailable || !isFinite(Number(attributes.temperature)) || attributes.temperature === null;
       key.setAttribute('aria-label', key.dataset.step === '1' ? '+' : '-');
     });
-    drawChoices(root.querySelector('.choices'), this._hass, stateObj);
+    drawChoices(root.querySelector('.modes'), this._hass, stateObj, 'modes', this._config.hvac_modes);
+    drawChoices(root.querySelector('.presets'), this._hass, stateObj, 'presets', this._config.preset_modes);
   }
 }
 
 // --- alarm keypad
 const ALARM_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0'];
-const ALARM_ACTIONS = {
-  disarmed: [['alarm_arm_home', 'arm_home', 'Arm home'], ['alarm_arm_away', 'arm_away', 'Arm away']],
-  other: [['alarm_disarm', 'disarm', 'Disarm']],
+// Arming modes Home Assistant knows, with the bit that says an alarm offers it.
+const ALARM_ARMING = [
+  { name: 'arm_home', bit: 1, label: 'Arm home' },
+  { name: 'arm_away', bit: 2, label: 'Arm away' },
+  { name: 'arm_night', bit: 4, label: 'Arm night' },
+  { name: 'arm_vacation', bit: 32, label: 'Arm vacation' },
+  { name: 'arm_custom_bypass', bit: 16, label: 'Custom bypass' },
+];
+const ALARM_DISARM = { name: 'disarm', label: 'Disarm' };
+const ALARM_REFUSED = { en: 'Code refused', fr: 'Code refus\u00e9' };
+const ALARM_REFUSAL_WAIT_MS = 4000;
+// The keypad shows when a code is expected: always to disarm, and to arm
+// unless the alarm says arming needs none.
+const alarmNeedsCode = (stateObj) => !!stateObj.attributes.code_format && (stateObj.state !== 'disarmed' || stateObj.attributes.code_arm_required !== false);
+// What can be done now: the modes the alarm offers (narrowed by `states:`
+// when given) while disarmed, disarm otherwise.
+const alarmActions = (stateObj, wanted) => {
+  if (stateObj.state !== 'disarmed') return [ALARM_DISARM];
+  const features = Number(stateObj.attributes.supported_features) || 3;
+  return ALARM_ARMING.filter((mode) => (features & mode.bit) && (!Array.isArray(wanted) || wanted.indexOf(mode.name) >= 0));
 };
 
 class PixelAlarm extends PixelControl {
@@ -2509,7 +2604,7 @@ class PixelAlarm extends PixelControl {
   static get frame() { return 'panel'; }
   static get rows() { return 6; }
   static get markup() {
-    return `<div class="alarm"><div class="state"></div><div class="code"></div>
+    return `<div class="alarm"><div class="state"></div><div class="notice"></div><div class="code"></div>
       <div class="pad">${ALARM_KEYS.map((k) => keyHtml(pixText(k, 2), `data-digit="${k}" aria-label="${k}"`)).join('')}</div>
       <div class="choices"></div></div>`;
   }
@@ -2520,31 +2615,55 @@ class PixelAlarm extends PixelControl {
       const key = ev.target.closest('[data-digit]');
       if (!key) return;
       this._code = key.dataset.digit === 'C' ? '' : this._code + key.dataset.digit;
+      this._refused = false;
       this._draw();
     });
     root.querySelector('.choices').addEventListener('click', (ev) => {
-      const key = ev.target.closest('[data-service]');
+      const key = ev.target.closest('[data-action]');
       if (!key) return;
-      this._call('alarm_control_panel', key.dataset.service, this._code ? { code: this._code } : {});
-      this._code = '';
-      this._draw();
+      this._send(key.dataset.action);
     });
+  }
+
+  // Home Assistant either rejects a wrong code or silently keeps the state:
+  // both end as a notice on the card.
+  _send(action) {
+    const stateObj = this._hass.states[this._entityId()];
+    const before = stateObj && stateObj.state;
+    const withCode = !!this._code;
+    const refuse = () => {
+      const now = this._hass.states[this._entityId()];
+      if (!withCode || !now || now.state !== before) return;
+      this._refused = true;
+      this._draw();
+    };
+    clearTimeout(this._refusalTimer);
+    Promise.resolve(this._call('alarm_control_panel', `alarm_${action}`, withCode ? { code: this._code } : {})).then(null, refuse);
+    this._refusalTimer = setTimeout(refuse, ALARM_REFUSAL_WAIT_MS);
+    this._code = '';
+    this._refused = false;
+    this._draw();
   }
 
   _update(stateObj, unavailable) {
     const root = this.shadowRoot;
-    const needsCode = !!(stateObj && stateObj.attributes.code_format);
+    const needsCode = !!stateObj && alarmNeedsCode(stateObj);
+    if (stateObj && stateObj.state !== this._seenState) {
+      this._seenState = stateObj.state;
+      this._refused = false;
+      clearTimeout(this._refusalTimer);
+    }
     root.querySelector('.state').textContent = stateObj ? stateWord(this._hass, stateObj, stateObj.state) : '';
+    root.querySelector('.notice').textContent = this._refused ? (ALARM_REFUSED[langOf(this._hass)] || ALARM_REFUSED.en) : '';
     root.querySelector('.code').innerHTML = new Array(this._code.length + 1).join('<span class="dot"></span>');
     root.querySelector('.code').style.display = needsCode ? '' : 'none';
     root.querySelector('.pad').style.display = needsCode ? '' : 'none';
-    const actions = unavailable ? [] : ALARM_ACTIONS[stateObj.state === 'disarmed' ? 'disarmed' : 'other'];
+    const actions = unavailable ? [] : alarmActions(stateObj, this._config.states);
     const box = root.querySelector('.choices');
-    const signature = actions.map((a) => a[0]).join('|');
-    if (box.dataset.signature !== signature) {
-      box.dataset.signature = signature;
-      box.innerHTML = actions.map((a) => keyHtml(esc(haWord(this._hass, `ui.card.alarm_control_panel.${a[1]}`, a[2])), `data-service="${a[0]}"`)).join('');
-    }
+    const signature = actions.map((action) => action.name).join('|');
+    if (box.dataset.signature === signature) return;
+    box.dataset.signature = signature;
+    box.innerHTML = actions.map((action) => keyHtml(esc(haWord(this._hass, `ui.card.alarm_control_panel.${action.name}`, action.label)), `data-action="${action.name}"`)).join('');
   }
 }
 
@@ -2563,7 +2682,11 @@ const graphValue = (raw) => {
 };
 // A cycle keeps one more distinction, so cooling can have its own colour.
 const COOLING = 2;
-const cycleValue = (raw) => (raw === 'cooling' ? COOLING : graphValue(raw));
+const cycleValue = (raw) => {
+  if (raw === 'cooling') return COOLING;
+  const value = graphValue(raw);
+  return value > 0 ? 1 : value;
+};
 // What to draw: an entity's state, or one of its attributes.
 const graphSeries = (entity, attribute) => ({ entity, attribute: attribute || null });
 const readPoint = (point, series) => (series.attribute ? (point.a || {})[series.attribute] : point.s);
@@ -2586,20 +2709,33 @@ const columnsOf = (points, series, startMs, endMs, toValue) => {
 };
 // Column heights in percent, and the short vertical strokes that join one
 // step to the next so the tops read as one line.
-const plotHtml = (columns, cycle) => {
-  const known = columns.filter(isFinite);
-  const min = Math.min.apply(null, known);
-  const max = Math.max.apply(null, known);
-  const heights = columns.map((value) => (isFinite(value) ? 8 + Math.round((max > min ? fractionOf(value, min, max) : 0.5) * 92) : 0));
+const scaleOf = (allColumns) => {
+  const known = [].concat.apply([], allColumns).filter(isFinite);
+  return { min: Math.min.apply(null, known), max: Math.max.apply(null, known) };
+};
+const heightOf = (value, scale) => (isFinite(value) ? 8 + Math.round((scale.max > scale.min ? fractionOf(value, scale.min, scale.max) : 0.5) * 92) : 0);
+// An extra series is a thin tick per column, laid over the plot.
+const extraHtml = (columns, scale, index) => `<span class="extra extra${index}">${columns.map((value) => {
+  const height = heightOf(value, scale);
+  return `<b>${height ? `<i style="bottom:${height}%"></i>` : ''}</b>`;
+}).join('')}</span>`;
+const plotHtml = (columns, cycle, scale) => {
+  const heights = columns.map((value) => heightOf(value, scale));
   const join = (height, neighbour, side) => (neighbour > 0 && height > neighbour ? `<i class="join ${side}" style="height:${Math.round(((height - neighbour) / height) * 100)}%"></i>` : '');
   return heights.map((height, i) => (height
     ? `<span class="col${cycle && cycle[i] > 0 ? ' running' : ''}${cycle && cycle[i] === COOLING ? ' cooling' : ''}" style="height:${height}%">${join(height, heights[i - 1] || 0, 'left')}${join(height, heights[i + 1] || 0, 'right')}</span>`
     : '<span class="col empty"></span>')).join('');
 };
 
+// "extra:" is an entity id, { entity, attribute }, or a list of up to two.
+const MAX_EXTRA_SERIES = 2;
+const extraSeries = (given, fallbackEntity) => [].concat(given || []).slice(0, MAX_EXTRA_SERIES)
+  .map((one) => (typeof one === 'string' ? graphSeries(one) : graphSeries(one.entity || fallbackEntity, one.attribute)));
+
 class PixelGraph extends PixelControl {
   static get domains() { return ['sensor', 'climate', 'binary_sensor', 'number', 'input_number', 'switch', 'light', 'input_boolean']; }
   static get frame() { return 'panel'; }
+  static get columns() { return 12; }
   static get rows() { return 3; }
   static get markup() { return '<div class="graph"><div class="top"><span class="value"></span><span class="range"></span></div><div class="plot"></div></div>'; }
 
@@ -2636,13 +2772,16 @@ class PixelGraph extends PixelControl {
     this._asked = null;
   }
 
-  // A thermostat needs no options: its temperature as the curve, its heating as the cycle.
+  // A thermostat needs no options: its temperature as the curve, its
+  // setpoint as a dashed line, its heating as the cycle.
   _series() {
     const config = this._config;
     const entity = this._entityId();
     const isClimate = domainOf(entity) === 'climate';
     const cycleEntity = config.cycle || (isClimate ? entity : null);
+    const setpoint = isClimate && config.extra === undefined ? [graphSeries(entity, 'temperature')] : [];
     return {
+      extras: setpoint.concat(extraSeries(config.extra, entity)),
       main: graphSeries(entity, config.attribute || (isClimate ? 'current_temperature' : null)),
       cycle: cycleEntity ? graphSeries(cycleEntity, config.cycle_attribute || (domainOf(cycleEntity) === 'climate' ? 'hvac_action' : null)) : null,
     };
@@ -2666,7 +2805,7 @@ class PixelGraph extends PixelControl {
     clearTimeout(this._timer);
     if (!this._hass.callWS) return;
     const series = this._series();
-    const wanted = [series.main].concat(series.cycle ? [series.cycle] : []);
+    const wanted = [series.main].concat(series.extras, series.cycle ? [series.cycle] : []);
     const withAttributes = wanted.some((one) => one.attribute);
     const endMs = Date.now();
     const startMs = endMs - (Number(this._config.hours) || 24) * 3600 * 1000;
@@ -2677,14 +2816,14 @@ class PixelGraph extends PixelControl {
       start_time: new Date(startMs).toISOString(), end_time: new Date(endMs).toISOString(),
     }).then((history) => {
       const columns = (one, toValue) => columnsOf((history && history[one.entity]) || [], one, startMs, endMs, toValue);
-      this._plot(columns(series.main, graphValue), series.cycle ? columns(series.cycle, cycleValue) : null, startMs, endMs);
-    }, () => this._plot([], null, startMs, endMs));
+      this._plot(columns(series.main, graphValue), series.cycle ? columns(series.cycle, cycleValue) : null, startMs, endMs, series.extras.map((one) => columns(one, graphValue)));
+    }, () => this._plot([], null, startMs, endMs, []));
     this._timer = setTimeout(() => {
       if (this.isConnected) this._ask();
     }, GRAPH_REFRESH_MS);
   }
 
-  _plot(columns, cycle, startMs, endMs) {
+  _plot(columns, cycle, startMs, endMs, extras) {
     const known = columns.filter(isFinite);
     const min = Math.min.apply(null, known);
     const max = Math.max.apply(null, known);
@@ -2693,7 +2832,8 @@ class PixelGraph extends PixelControl {
     this.shadowRoot.querySelector('.range').textContent = range;
     const plot = this.shadowRoot.querySelector('.plot');
     plot.className = `plot ${this._style}${cycle ? ' cycled' : ''}`;
-    plot.innerHTML = plotHtml(columns, cycle);
+    const scale = scaleOf([columns].concat(extras));
+    plot.innerHTML = plotHtml(columns, cycle, scale) + extras.map((one, index) => extraHtml(one, scale, index)).join('');
   }
 }
 

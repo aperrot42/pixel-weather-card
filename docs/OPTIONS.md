@@ -12,6 +12,7 @@ The card has a visual editor for everything below except `cards`, `pet_colors`, 
 | `entity` | found automatically | The entity that drives the sky. Usually a `weather.*` entity; a sensor or helper whose state is a condition word also works. |
 | `condition_map` | none | Translates states that are not Home Assistant condition words, for example `Rain: rainy`. |
 | `temperature_entity` | none | A temperature sensor to show instead of the source's temperature. |
+| `second_temperature_entity` | none | A second temperature shown smaller next to the first, for example indoors next to outdoors. |
 | `sun_entity` | `sun.sun` | Day or night. Without it (or if it is unavailable), night is worked out from the source, from your home's latitude and longitude, or from the clock. |
 | `weather_strength` | `normal` | `subtle`: only faint large shapes, dim particles. `normal`: the default look. `strong`: brighter, larger clouds and fog, a lit moon. |
 
@@ -20,7 +21,7 @@ The card has a visual editor for everything below except `cards`, `pet_colors`, 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `pet` | `dog` | `dog`, `cat` or `none`. (`dog: false`, from version 0.1, still hides the pet.) |
-| `pet_size` | `normal` | `small`, `normal` or `large`. A pet too big for the card is not drawn. |
+| `pet_size` | `normal` | `small`, `normal` or `large`. A pet too big for the card is drawn one size smaller; if even the small one does not fit (a card under about 50 px high), there is none. |
 | `pet_color` | `default` | A ready coat. Dog: `default` (white and fawn), `black_white`, `golden`, `chocolate`, `grey`. Cat: `default` (ginger), `grey`, `black`, `tuxedo`, `white`. |
 | `pet_colors` | none | Your own colours, on top of the preset. Any of `coat`, `shade`, `patch`, `patch_shade`, `muzzle`, `eye`. See the example below. |
 
@@ -37,8 +38,9 @@ The card has a visual editor for everything below except `cards`, `pet_colors`, 
 | `show_clock` | `true` | Pixel clock in the top left corner. |
 | `show_condition` | `true` | The weather in words ("Partly cloudy"), in your Home Assistant language. |
 | `show_temperature` | `true` | The temperature in pixel numerals. |
+| `overlay_position` | `top-left` | Where the clock, temperature and word sit: `top-left`, `top-right`, `bottom-left` or `bottom-right`. The bottom positions sit over the sand line and can cover the pet; they are meant for a card without `cards:`. |
 
-In YAML, put colours in quotes: an unquoted `#102030` is read as a comment.
+In YAML, put colours in quotes: an unquoted `#102030` is read as a comment. Every colour option also takes a theme variable, `var(--info-color)` or `var(--info-color, #7fb0d0)`, so it can follow light and dark mode.
 
 ## Layout and behaviour
 
@@ -47,6 +49,7 @@ In YAML, put colours in quotes: an unquoted `#102030` is read as a comment.
 | `height` | `240px` | Height of the card in a masonry view. A number, `240px`, any CSS length, or `full` to fill the screen. Ignored in a panel view, where the card always fills the screen. With `cards:` the card grows to fit them; `height` is then the minimum. |
 | `performance` | `auto` | `auto` picks a tier for the device (see below). `high`, `low` and `static` force full animation, reduced animation or a still picture. |
 | `cards` | none | A list of ordinary card configurations drawn on top of the weather. Experimental, see below. |
+| `columns` | none | With `cards:`, lays the child cards out in columns of these relative widths, for example `[2, 1]` for two thirds and one third. See below. |
 | `pet_state` | none | For testing: force `sit`, `walk`, `lie` or `sleep`. (`dog_state` still works.) |
 | `time_offset` | `0` | For testing: shift the animations by this many seconds. |
 
@@ -106,6 +109,28 @@ views:
 
 The scene and the pet never take a tap: only the child cards do. Child cards keep their own background. To let the weather show through, give them a translucent background with your theme or card-mod, for example `ha-card-background: rgba(27, 24, 20, 0.8)`.
 
+### A board in columns over the weather
+
+![A board in two columns over the night sky](board.png)
+
+```yaml
+type: custom:pixel-weather-card
+columns: [2, 1]          # two thirds, one third
+cards:
+  - type: entities       # alone in column 1: it takes the column's height
+    column: 1
+    entities:
+      - light.living_room
+  - type: tile
+    column: 2
+    entity: light.porch
+  - type: tile
+    column: 2
+    entity: climate.living_room
+```
+
+Each child names its column with `column:` (1 by default). A child alone in its column, or marked `fill: true`, is at least as tall as the column and scrolls inside its own box when its content is taller. In a panel view the columns fill the screen and each scrolls by itself, so the page never scrolls. A child is laid out as in a masonry view: its natural height, the full width of its column (a tile is one row high). `column` and `fill` are removed before the child card sees its configuration.
+
 ### In a sections view
 
 The card works in sections views. Without `cards:` it asks for a fixed number of rows based on `height`; resize it in the grid like any card. With `cards:` its height follows the child cards.
@@ -128,7 +153,7 @@ Theme variables read from Home Assistant: `--ha-card-border-radius`, `--ha-card-
 
 1. Copy `dist/pixel-weather-card.js` into your Home Assistant `config/www/` folder.
 2. Settings, Dashboards, menu (three dots), **Resources**, **Add resource**:
-   - URL: `/local/pixel-weather-card.js?v=0.5.0`
+   - URL: `/local/pixel-weather-card.js?v=0.6.0`
    - Type: **JavaScript module**
 3. Reload the browser. After each update, change the `?v=` number so browsers fetch the new file.
 
@@ -137,6 +162,6 @@ YAML mode instead:
 ```yaml
 lovelace:
   resources:
-    - url: /local/pixel-weather-card.js?v=0.5.0
+    - url: /local/pixel-weather-card.js?v=0.6.0
       type: module
 ```
